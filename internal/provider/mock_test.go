@@ -82,6 +82,11 @@ func (m *mockTCPShield) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
+	case strings.HasSuffix(p, "/bedrockCertificates/suggestions"):
+		writeJSON(w, http.StatusOK, []map[string]any{
+			{"apex": "example.org", "from": []string{"play.example.org", "java.example.org"}},
+		})
+		return
 	case strings.HasSuffix(p, "/bedrockCertificates") && r.Method == http.MethodPost:
 		m.createCertificate(w, r)
 		return

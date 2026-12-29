@@ -43,6 +43,12 @@ func TestCertificateProtocolCapabilities(t *testing.T) {
 	if len(writeOnly) != 3 || !writeOnly["private_key_wo"] || !writeOnly["certificate_wo"] || !writeOnly["chain_wo"] {
 		t.Errorf("unexpected write-only schema: %v", writeOnly)
 	}
+	for _, a := range schemas.DataSourceSchemas[name].Block.Attributes {
+		if writeOnly[a.Name] || a.Name == "private_key" || a.Name == "chain_warning" {
+			t.Errorf("unexpected data source field: %s", a.Name)
+		}
+	}
+
 	for _, tt := range []struct {
 		name    string
 		enabled bool

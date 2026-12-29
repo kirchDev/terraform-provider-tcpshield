@@ -39,6 +39,15 @@ resource "tcpshield_bedrock_certificate" "test" {
   hostname   = %q
   %s
 }
+data "tcpshield_bedrock_certificate" "item" {
+  network_id = 42
+  id         = tcpshield_bedrock_certificate.test.id
+}
+data "tcpshield_bedrock_certificates" "all" {
+  network_id = 42
+  depends_on = [tcpshield_bedrock_certificate.test]
+}
+data "tcpshield_bedrock_certificate_suggestions" "free" { network_id = 42 }
 `, host, scope)
 	}
 	imported := liveImport(certificateAddress, []string{"network_id"})
@@ -56,6 +65,10 @@ resource "tcpshield_bedrock_certificate" "test" {
 				resource.TestCheckResourceAttr(certificateAddress, "delegation_target", "token.validation.example.net"),
 				resource.TestCheckNoResourceAttr(certificateAddress, "not_after"),
 				resource.TestCheckNoResourceAttr(certificateAddress, "upload_version"),
+				resource.TestCheckResourceAttr("data.tcpshield_bedrock_certificate.item", "names.1", "*.example.com"),
+				resource.TestCheckResourceAttr("data.tcpshield_bedrock_certificates.all", "certificates.0.status", "pending_dns"),
+				resource.TestCheckResourceAttr("data.tcpshield_bedrock_certificate_suggestions.free", "suggestions.0.apex", "example.org"),
+				resource.TestCheckResourceAttr("data.tcpshield_bedrock_certificate_suggestions.free", "suggestions.0.from.1", "java.example.org"),
 			)},
 			imported,
 			{Config: cfg("example.com", ""), ConfigPlanChecks: actionCheck(plancheck.ResourceActionUpdate,
