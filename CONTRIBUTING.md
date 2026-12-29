@@ -17,8 +17,8 @@ This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.
 
 Requirements:
 
-- **Go 1.27+** (the provider; `go.mod` pins `toolchain go1.27.2`, which Go fetches on its own), `golangci-lint` and `govulncheck` (`go install golang.org/x/vuln/cmd/govulncheck@latest`)
-- Node **24+** and **pnpm 11** (the meta layer: lint/format/hooks/release tooling)
+- **Go 1.27+** with the patch release pinned by `toolchain` in `go.mod`, plus `golangci-lint` and `govulncheck`.
+- Node **24+** and the **pnpm 12** version pinned by `packageManager` in `package.json` for linting, formatting, hooks and release tooling.
 - `git`; OpenTofu or Terraform to load the built binary
 - A TCPShield API key (`TCPSHIELD_API_KEY`) and a free network slot if you want to run the live tests
 
@@ -49,7 +49,7 @@ The same commands run in CI — keep them green before you push.
 
 ## Branching & PRs
 
-1. **Don't push directly to `main`.** Branch off `main` for every change.
+1. **Branch from `dev` and open the PR against `dev`.** Promotion to `main` uses a merge commit to retain the release history.
 2. **Conventional Commits required.** Commitlint enforces this on every commit. Examples:
    - `feat(firewall): add tcpshield_asn_firewall_rule resource`
    - `fix(client): surface EntityNotFoundError as a 404`
