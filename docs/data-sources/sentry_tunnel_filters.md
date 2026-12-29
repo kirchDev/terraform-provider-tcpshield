@@ -21,13 +21,19 @@ data "tcpshield_sentry_tunnel_filters" "all" {}
 
 ### Read-Only
 
-- `filters` (Attributes List) The filters. (see [below for nested schema](#nestedatt--filters))
+- `filters` (Attributes List) The filters. The API can omit rule-specific fields in this catalog. (see [below for nested schema](#nestedatt--filters))
 
 <a id="nestedatt--filters"></a>
 ### Nested Schema for `filters`
 
 Read-Only:
 
-- `human_name` (String) Display name, e.g. `Minecraft Java`.
+- `created_at` (String) Creation timestamp.
+- `end_port` (Number) Last port of the range, when present.
+- `filter_id` (Number) Protocol filter id, when present.
+- `human_name` (String) Display name of the filter.
 - `id` (Number) Filter id, for `tcpshield_sentry_tunnel_firewall_rule.filter_id`.
-- `internal_name` (String) Machine name, e.g. `mc`.
+- `internal_name` (String) Internal name of the filter.
+- `is_active` (Boolean) Whether the rule is active, when present.
+- `start_port` (Number) First port of the range, when present.
+- `updated_at` (String) Last update timestamp, when available.

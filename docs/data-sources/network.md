@@ -43,6 +43,7 @@ data "tcpshield_network" "main" {
 - `premium` (Boolean) Whether the network runs on a premium plan.
 - `protected_cname` (String) CNAME the network's domains point at to be protected.
 - `txt_verification` (String) TXT record value that proves ownership of the network's domains.
+- `updated_at` (String) Last update timestamp, when available.
 - `verification_server` (Boolean) Whether players are routed through the verification server.
 - `vpn_block` (Boolean) Whether connections from known VPNs and proxies are blocked.
-- `webhook_url` (String) URL notified when an attack starts or ends.
+- `webhook_url` (String, Sensitive) Webhook URL notified when an attack starts or ends. Protect access to the state backend.

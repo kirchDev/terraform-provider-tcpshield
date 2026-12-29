@@ -18,20 +18,22 @@ import (
 
 // apiUser is the "data" object of GET /user/summary.
 type apiUser struct {
-	ID               int64      `json:"id"`
-	Firstname        string     `json:"firstname"`
-	Lastname         string     `json:"lastname"`
-	Email            string     `json:"email"`
-	Phone            string     `json:"phone"`
-	AccountLimited   bool       `json:"account_limited"`
-	Balance          flexString `json:"balance"`
-	PlanID           int64      `json:"plan_id"`
-	PlanName         string     `json:"plan_name"`
-	PlanExpiry       flexString `json:"plan_expiry"`
-	TwoFactorEnabled bool       `json:"two_factor_enabled"`
-	Verified         bool       `json:"verified"`
-	CommitLevel      flexString `json:"commit_level"`
-	CreatedAt        flexString `json:"created_at"`
+	ID               int64        `json:"id"`
+	Firstname        string       `json:"firstname"`
+	Lastname         string       `json:"lastname"`
+	Email            string       `json:"email"`
+	Phone            string       `json:"phone"`
+	AccountLimited   bool         `json:"account_limited"`
+	Balance          flexString   `json:"balance"`
+	PlanID           int64        `json:"plan_id"`
+	PlanName         string       `json:"plan_name"`
+	PlanExpiry       flexString   `json:"plan_expiry"`
+	TwoFactorEnabled bool         `json:"two_factor_enabled"`
+	Verified         bool         `json:"verified"`
+	CommitLevel      flexString   `json:"commit_level"`
+	Notifications    []flexString `json:"notifications"`
+	CreatedAt        flexString   `json:"created_at"`
+	UpdatedAt        flexString   `json:"updated_at"`
 }
 
 func readUser(ctx context.Context, c *client.Client) (apiUser, error) {
@@ -61,7 +63,9 @@ type userModel struct {
 	TwoFactorEnabled types.Bool   `tfsdk:"two_factor_enabled"`
 	Verified         types.Bool   `tfsdk:"verified"`
 	CommitLevel      types.String `tfsdk:"commit_level"`
+	Notifications    types.List   `tfsdk:"notifications"`
 	CreatedAt        types.String `tfsdk:"created_at"`
+	UpdatedAt        types.String `tfsdk:"updated_at"`
 }
 
 func (d *userDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -84,8 +88,10 @@ func (d *userDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, r
 			"plan_expiry":        dsStr("When the current plan period ends."),
 			"two_factor_enabled": dsBool("Whether two-factor authentication is on."),
 			"verified":           dsBool("Whether the account's email is verified."),
+			"notifications":      dsStrList("Account notifications returned by TCPShield."),
 			"commit_level":       dsStr("Commit level, empty when none."),
 			"created_at":         dsStr("Account creation timestamp."),
+			"updated_at":         dsStr("Last update timestamp, when available."),
 		},
 	}
 }
@@ -95,6 +101,10 @@ func (d *userDataSource) Read(ctx context.Context, _ datasource.ReadRequest, res
 	if err != nil {
 		resp.Diagnostics.AddError("Error reading user summary", err.Error())
 		return
+	}
+	notifications := make([]string, len(u.Notifications))
+	for i, n := range u.Notifications {
+		notifications[i] = string(n)
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &userModel{
 		ID:               types.Int64Value(u.ID),
@@ -111,6 +121,8 @@ func (d *userDataSource) Read(ctx context.Context, _ datasource.ReadRequest, res
 		Verified:         types.BoolValue(u.Verified),
 		CommitLevel:      u.CommitLevel.value(),
 		CreatedAt:        u.CreatedAt.value(),
+		UpdatedAt:        u.UpdatedAt.optionalValue(),
+		Notifications:    stringList(notifications),
 	})...)
 }
 

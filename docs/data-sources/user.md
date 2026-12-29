@@ -33,9 +33,11 @@ output "plan" {
 - `firstname` (String) First name.
 - `id` (Number) Numeric user id.
 - `lastname` (String) Last name.
+- `notifications` (List of String) Account notifications returned by TCPShield.
 - `phone` (String) Phone number.
 - `plan_expiry` (String) When the current plan period ends.
 - `plan_id` (Number) Numeric plan id.
 - `plan_name` (String) Plan name, e.g. `Pro`.
 - `two_factor_enabled` (Boolean) Whether two-factor authentication is on.
+- `updated_at` (String) Last update timestamp, when available.
 - `verified` (Boolean) Whether the account's email is verified.

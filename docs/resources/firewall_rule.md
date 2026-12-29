@@ -43,6 +43,7 @@ resource "tcpshield_firewall_rule" "office" {
 
 - `created_at` (String) Creation timestamp.
 - `id` (Number) Numeric entry id.
+- `updated_at` (String) Last update timestamp, when returned by TCPShield.
 
 ## Import
 

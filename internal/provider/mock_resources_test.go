@@ -7,6 +7,9 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 )
 
 // TestAccMockNetworkLifecycle drives the live test's configuration through the
@@ -19,8 +22,13 @@ func TestAccMockNetworkLifecycle(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config: liveConfig("tf-acc-mock", "tf-acc-mock.invalid", liveV1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectSensitiveValue("tcpshield_network.n", tfjsonpath.New("webhook_url")),
+				}},
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("tcpshield_network.n", "client_ban_seconds", "120"),
+					resource.TestCheckResourceAttr("tcpshield_network.n", "updated_at", "2026-10-12T00:00:00Z"),
+					resource.TestCheckResourceAttr("tcpshield_backend_set.a", "updated_at", "2026-10-11T00:00:00Z"),
 					resource.TestCheckResourceAttr("tcpshield_backend_set.a", "backends.#", "2"),
 					resource.TestCheckResourceAttr("tcpshield_country_firewall_rule.c", "country_code", "AD"),
 					resource.TestCheckResourceAttr("data.tcpshield_domain_verification.v", "verified", "false"),
@@ -33,6 +41,7 @@ func TestAccMockNetworkLifecycle(t *testing.T) {
 					resource.TestCheckResourceAttr("tcpshield_backend_set.a", "load_balancing_mode", "1"),
 					resource.TestCheckResourceAttr("tcpshield_backend_set.a", "backends.#", "1"),
 					resource.TestCheckResourceAttr("tcpshield_domain.d", "bac", "true"),
+					resource.TestCheckResourceAttr("tcpshield_domain.d", "updated_at", "2026-10-12T00:00:00Z"),
 					resource.TestCheckResourceAttrPair("tcpshield_domain.d", "backend_set_id", "tcpshield_backend_set.b", "id"),
 					resource.TestCheckResourceAttr("tcpshield_firewall_rule.ip", "whitelist", "true"),
 				),
@@ -42,6 +51,27 @@ func TestAccMockNetworkLifecycle(t *testing.T) {
 			liveImport("tcpshield_domain.d", []string{"network_id"}),
 			liveImport("tcpshield_firewall_rule.ip", []string{"network_id"}),
 			liveImport("tcpshield_country_firewall_rule.c", []string{"network_id"}),
+		},
+	})
+}
+
+func TestAccMockNetworkWebhookOutput(t *testing.T) {
+	newMockTCPShield(t)
+	const cfg = `
+resource "tcpshield_network" "n" {
+  name        = "webhook"
+  webhook_url = "https://example.invalid/mock-webhook"
+}
+`
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{Config: cfg + `output "hook" { value = tcpshield_network.n.webhook_url }`,
+				ExpectError: regexp.MustCompile("Output refers to sensitive values")},
+			{Config: cfg + `output "hook" {
+  value     = tcpshield_network.n.webhook_url
+  sensitive = true
+}`, Check: resource.TestCheckOutput("hook", "https://example.invalid/mock-webhook")},
 		},
 	})
 }
@@ -152,6 +182,8 @@ data "tcpshield_sentry_tunnel_bind_port" "p" {}`, name, end)
 				Config: cfg("sentry", 25565),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "location", "ANY"),
+					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "tunnel_users.0.user_id", "42"),
+					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "tunnel_users.0.verified", "false"),
 					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "endpoint_public_key", "generated-public-key"),
 					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "tunnel_addresses.0.ip_address_public", "198.51.100.1"),
 					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel_firewall_rule.mc", "is_active", "true"),
@@ -162,6 +194,10 @@ data "tcpshield_sentry_tunnel_bind_port" "p" {}`, name, end)
 			},
 			{
 				Config: cfg("sentry-renamed", 25570),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectKnownValue("tcpshield_sentry_tunnel.t", tfjsonpath.New("endpoint_private_key"), knownvalue.StringExact("generated-private-key")),
+					plancheck.ExpectSensitiveValue("tcpshield_sentry_tunnel.t", tfjsonpath.New("endpoint_private_key")),
+				}},
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "name", "sentry-renamed"),
 					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "endpoint_public_key", "generated-public-key"),
@@ -170,6 +206,13 @@ data "tcpshield_sentry_tunnel_bind_port" "p" {}`, name, end)
 			},
 			liveImport("tcpshield_sentry_tunnel.t", nil),
 			liveImport("tcpshield_sentry_tunnel_firewall_rule.mc", []string{"tunnel_id"}),
+			{
+				Config: strings.Replace(cfg("sentry-renamed", 25570), "bind_port     = 40000", "bind_port = 40000\n  endpoint_public_key = \"another-key\"", 1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectUnknownValue("tcpshield_sentry_tunnel.t", tfjsonpath.New("endpoint_private_key")),
+				}},
+				Check: resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "endpoint_public_key", "another-key"),
+			},
 		},
 	})
 }
@@ -197,6 +240,8 @@ resource "tcpshield_user_profile" "me" {
 				Config: cfg("Renamed"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("data.tcpshield_user.me", "plan_name", "Pro"),
+					resource.TestCheckResourceAttr("data.tcpshield_user.me", "notifications.0", "example"),
+					resource.TestCheckResourceAttr("data.tcpshield_user.me", "updated_at", "2026-10-12T00:00:00Z"),
 					resource.TestCheckResourceAttr("data.tcpshield_user.me", "lastname", "Renamed"),
 					resource.TestCheckResourceAttr("tcpshield_user_profile.me", "lastname", "Renamed"),
 				),
@@ -253,9 +298,18 @@ data "tcpshield_sentry_tunnel_filters" "all" {}
 			Check: resource.ComposeAggregateTestCheckFunc(
 				resource.TestCheckResourceAttr("data.tcpshield_networks.all", "networks.#", "1"),
 				resource.TestCheckResourceAttr("data.tcpshield_analytics.users", "json", `{"value":42}`),
+				resource.TestCheckResourceAttr("data.tcpshield_analytics.users", "value", "42"),
+				resource.TestCheckResourceAttr("data.tcpshield_analytics.top", "top_domains.0.key", "play.example.com"),
+				resource.TestCheckResourceAttr("data.tcpshield_analytics.top", "top_domains.0.value", "42"),
 				resource.TestCheckResourceAttr("data.tcpshield_analytics.top", "json", `[{"key":"play.example.com","value":42}]`),
 				resource.TestCheckResourceAttrPair("data.tcpshield_bedrock_tunnel.t", "allocated_cname", "tcpshield_bedrock_tunnel.t", "allocated_cname"),
 				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel.s", "name", "sentry"),
+				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel.s", "tunnel_users.0.permission_id", "1"),
+				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnels.all", "tunnels.0.tunnel_users.0.user_id", "42"),
+				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel_analytics.s", "ingress.0.value", "1.5"),
+				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel_analytics.s", "egress.0.value", "0.5"),
+				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel_analytics.s", "max", "1.5"),
+				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel_filters.all", "filters.0.created_at", "2025-03-11 06:35:52.412 +0000 UTC"),
 				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel.s", "endpoint_private_key", "generated-private-key"),
 				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnels.all", "tunnels.#", "1"),
 				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel_setup_script.s", "script", "#!/bin/bash\necho setup"),

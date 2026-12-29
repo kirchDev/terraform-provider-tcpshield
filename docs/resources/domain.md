@@ -37,6 +37,7 @@ resource "tcpshield_domain" "play" {
 
 - `created_at` (String) Creation timestamp.
 - `id` (Number) Numeric domain id.
+- `updated_at` (String) Last update timestamp, when returned by TCPShield.
 - `verified` (Boolean) Whether TCPShield has verified the domain's DNS.
 
 ## Import
