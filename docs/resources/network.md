@@ -57,7 +57,7 @@ output "txt_record" {
 - `offline_motd_enabled` (Boolean) Answer pings with `offline_motd` while every backend is down.
 - `verification_server` (Boolean) Route players through the verification server. Enterprise only: on any other plan the API answers `Your plan does not include the verification server.`
 - `vpn_block` (Boolean) Block connections from known VPNs and proxies.
-- `webhook_url` (String) Discord or Slack webhook notified when an attack starts or ends — the API rejects any other URL.
+- `webhook_url` (String, Sensitive) Discord or Slack webhook notified when an attack starts or ends. Contains a token and is stored in state. Protect access to the state backend.
 
 ### Read-Only
 

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 )
 
 // TestAccMockNetworkLifecycle drives the live test's configuration through the
@@ -19,6 +21,9 @@ func TestAccMockNetworkLifecycle(t *testing.T) {
 		Steps: []resource.TestStep{
 			{
 				Config: liveConfig("tf-acc-mock", "tf-acc-mock.invalid", liveV1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectSensitiveValue("tcpshield_network.n", tfjsonpath.New("webhook_url")),
+				}},
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("tcpshield_network.n", "client_ban_seconds", "120"),
 					resource.TestCheckResourceAttr("tcpshield_backend_set.a", "backends.#", "2"),
@@ -42,6 +47,27 @@ func TestAccMockNetworkLifecycle(t *testing.T) {
 			liveImport("tcpshield_domain.d", []string{"network_id"}),
 			liveImport("tcpshield_firewall_rule.ip", []string{"network_id"}),
 			liveImport("tcpshield_country_firewall_rule.c", []string{"network_id"}),
+		},
+	})
+}
+
+func TestAccMockNetworkWebhookOutput(t *testing.T) {
+	newMockTCPShield(t)
+	const cfg = `
+resource "tcpshield_network" "n" {
+  name        = "webhook"
+  webhook_url = "https://example.invalid/mock-webhook"
+}
+`
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{Config: cfg + `output "hook" { value = tcpshield_network.n.webhook_url }`,
+				ExpectError: regexp.MustCompile("Output refers to sensitive values")},
+			{Config: cfg + `output "hook" {
+  value     = tcpshield_network.n.webhook_url
+  sensitive = true
+}`, Check: resource.TestCheckOutput("hook", "https://example.invalid/mock-webhook")},
 		},
 	})
 }

@@ -134,6 +134,12 @@ func optStr(desc string) schema.StringAttribute {
 	}
 }
 
+func sensitiveOptStr(desc string) schema.StringAttribute {
+	a := optStr(desc)
+	a.Sensitive = true
+	return a
+}
+
 func optInt(desc string) schema.Int64Attribute {
 	return schema.Int64Attribute{
 		MarkdownDescription: desc,
@@ -216,7 +222,7 @@ func (r *networkResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"client_allow_seconds":             withIntRange(optInt("Seconds a client stays allowed after it passed verification, 1–600."), 1, 600),
 			"mitigation_message":               withNonEmpty(optStr("Kick message shown to a client during mitigation. Cannot be emptied — the API ignores `\"\"`.")),
 			"vpn_block":                        optBool("Block connections from known VPNs and proxies."),
-			"webhook_url":                      optStr("Discord or Slack webhook notified when an attack starts or ends — the API rejects any other URL."),
+			"webhook_url":                      sensitiveOptStr("Discord or Slack webhook notified when an attack starts or ends. Contains a token and is stored in state. Protect access to the state backend."),
 			"attack_emails":                    optBool("Send an email when an attack is detected."),
 			"verification_server":              optBool("Route players through the verification server. Enterprise only: on any other plan the API answers `Your plan does not include the verification server.`"),
 			"antivpn_kick_msg":                 withNonEmpty(optStr("Kick message for a client blocked by `vpn_block`. Cannot be emptied — the API ignores `\"\"`.")),
