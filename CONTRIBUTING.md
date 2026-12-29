@@ -17,7 +17,7 @@ This project follows the [Contributor Covenant Code of Conduct](CODE_OF_CONDUCT.
 
 Requirements:
 
-- **Go 1.27+** (the provider; `go.mod` pins `toolchain go1.27.2`, which Go fetches on its own), `golangci-lint` and `govulncheck` (`go install golang.org/x/vuln/cmd/govulncheck@latest`)
+- **Go 1.27+** with the patch release pinned by `toolchain` in `go.mod`, plus `golangci-lint` and `govulncheck`.
 - Node **24+** and the **pnpm 12** version pinned by `packageManager` in `package.json` for linting, formatting, hooks and release tooling.
 - `git`; OpenTofu or Terraform to load the built binary
 - A TCPShield API key (`TCPSHIELD_API_KEY`) and a free network slot if you want to run the live tests
