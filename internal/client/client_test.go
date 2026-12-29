@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -108,5 +109,24 @@ func TestRetry(t *testing.T) {
 	calls.Store(0)
 	if _, err := c.Write(context.Background(), http.MethodPost, "/write", map[string]any{}, nil); err == nil || calls.Load() != 1 {
 		t.Fatalf("write: err=%v calls=%d, want one failed call", err, calls.Load())
+	}
+}
+
+func TestRedirectNeverForwardsCredentialsOrBody(t *testing.T) {
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("redirect followed")
+	}))
+	defer sink.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, sink.URL, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "test", "test")
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		_, err := c.Do(t.Context(), method, "/private", map[string]string{"key": "example"})
+		var apiErr *APIError
+		if !errors.As(err, &apiErr) || apiErr.StatusCode != 307 {
+			t.Errorf("%s: wanted 307, got %v", method, err)
+		}
 	}
 }

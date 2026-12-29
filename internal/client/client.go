@@ -48,11 +48,15 @@ func New(endpoint, apiKey, userAgent string) *Client {
 		endpoint = DefaultEndpoint
 	}
 	return &Client{
-		httpClient: &http.Client{Timeout: 60 * time.Second},
-		endpoint:   strings.TrimRight(endpoint, "/"),
-		apiKey:     apiKey,
-		userAgent:  userAgent,
-		backoff:    time.Second,
+		httpClient: &http.Client{
+			Timeout: 60 * time.Second,
+			// A redirect could replay a private key or forward X-API-Key to another host.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		endpoint:  strings.TrimRight(endpoint, "/"),
+		apiKey:    apiKey,
+		userAgent: userAgent,
+		backoff:   time.Second,
 	}
 }
 
