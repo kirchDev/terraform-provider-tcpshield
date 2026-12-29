@@ -49,7 +49,7 @@ The same commands run in CI — keep them green before you push.
 
 ## Branching & PRs
 
-1. **Don't push directly to `main`.** Branch off `main` for every change.
+1. **Branch from `dev` and open the PR against `dev`.** Promotion to `main` uses a merge commit to retain the release history.
 2. **Conventional Commits required.** Commitlint enforces this on every commit. Examples:
    - `feat(firewall): add tcpshield_asn_firewall_rule resource`
    - `fix(client): surface EntityNotFoundError as a 404`
