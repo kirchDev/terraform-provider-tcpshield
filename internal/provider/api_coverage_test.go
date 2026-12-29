@@ -1,9 +1,12 @@
 package provider
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/kirchDev/terraform-provider-tcpshield/internal/client"
 )
@@ -19,5 +22,47 @@ func TestDomainCheckDoesNotHidePermissionFailures(t *testing.T) {
 		if ok || (err == nil) != (msg == "Failed to verify domain.") || (err != nil) != response.IsNull() {
 			t.Errorf("%q: got %v, %v, %v", msg, ok, response, err)
 		}
+	}
+}
+
+func TestAnalyticsPreserveJSONAndKnownFields(t *testing.T) {
+	for _, metric := range []string{"uniqueUsers", "mitigatedCount", "bounceRate"} {
+		m := analyticsModel{Metric: types.StringValue(metric)}
+		m.fill(json.RawMessage(`{"value":9007199254740993}`))
+		if m.JSON.ValueString() != `{"value":9007199254740993}` || m.Value.ValueBigFloat().Text('f', 0) != "9007199254740993" {
+			t.Error("count lost precision")
+		}
+		m.fill(json.RawMessage(`{"value":0}`))
+		if m.Value.IsNull() || m.Value.ValueBigFloat().Sign() != 0 {
+			t.Error("lost zero result")
+		}
+		m.fill(json.RawMessage(`{"unexpected":true}`))
+		if !m.Value.IsNull() || m.JSON.ValueString() != `{"unexpected":true}` {
+			t.Error("unfamiliar shape should keep only json")
+		}
+	}
+	m := analyticsModel{Metric: types.StringValue("topDomains")}
+	for _, raw := range []string{`{"key":"example.org","value":12}`, `[{"key":"example.org","value":12}]`} {
+		m.fill(json.RawMessage(raw))
+		if m.JSON.ValueString() != raw || len(m.TopDomains) != 1 || m.TopDomains[0].Key.ValueString() != "example.org" || m.TopDomains[0].Value.ValueBigFloat().Text('f', 0) != "12" {
+			t.Errorf("missing topDomains fields for %s", raw)
+		}
+	}
+	m.fill(json.RawMessage("[]"))
+	if m.TopDomains == nil || len(m.TopDomains) != 0 {
+		t.Error("empty list should stay empty")
+	}
+	m.fill(json.RawMessage(`{"unrecognized":true}`))
+	if m.TopDomains != nil {
+		t.Error("unexpected topDomains result for unknown shape")
+	}
+	var tunnel sentryTunnelAnalyticsModel
+	tunnel.fill(json.RawMessage(`[{"ingress":[{"value":0.25,"time":"2026-10-11T00:00:00Z"}],"egress":[],"max":0.25}]`))
+	if len(tunnel.Ingress) != 1 || tunnel.Egress == nil || len(tunnel.Egress) != 0 || tunnel.Max.ValueBigFloat().Text('f', 2) != "0.25" {
+		t.Error("missing Sentry analytics fields")
+	}
+	tunnel.fill(json.RawMessage(`{"unexpected":[] }`))
+	if !tunnel.Max.IsNull() || tunnel.Ingress != nil || tunnel.Egress != nil || tunnel.JSON.ValueString() != `{"unexpected":[]}` {
+		t.Error("missing fallback JSON")
 	}
 }

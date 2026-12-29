@@ -20,6 +20,10 @@ func dsInt(desc string) schema.Int64Attribute {
 	return schema.Int64Attribute{MarkdownDescription: desc, Computed: true}
 }
 
+func dsNumber(desc string) schema.NumberAttribute {
+	return schema.NumberAttribute{MarkdownDescription: desc, Computed: true}
+}
+
 func dsBool(desc string) schema.BoolAttribute {
 	return schema.BoolAttribute{MarkdownDescription: desc, Computed: true}
 }

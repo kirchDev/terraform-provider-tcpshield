@@ -1,10 +1,12 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"net/http"
 	"strings"
 
@@ -18,8 +20,8 @@ import (
 )
 
 // The data sources in this file wrap the API's check-style endpoints: calls
-// that answer a question rather than return an entity. Their response shapes
-// are undocumented, so each hands the raw answer back as normalised JSON.
+// that answer a question rather than return an entity. All keep the raw
+// response as normalised JSON alongside any documented fields.
 
 // checkCall runs a verification call. A failed verification is an answer, not
 // an error — the API reports it as 403 {"error": "Failed to verify domain."} —
@@ -145,10 +147,17 @@ func NewAnalyticsDataSource() datasource.DataSource { return &analyticsDataSourc
 
 type analyticsDataSource struct{ dataSourceBase }
 
+type topDomainModel struct {
+	Key   types.String `tfsdk:"key"`
+	Value types.Number `tfsdk:"value"`
+}
+
 type analyticsModel struct {
-	NetworkID types.Int64  `tfsdk:"network_id"`
-	Metric    types.String `tfsdk:"metric"`
-	JSON      types.String `tfsdk:"json"`
+	NetworkID  types.Int64      `tfsdk:"network_id"`
+	Metric     types.String     `tfsdk:"metric"`
+	JSON       types.String     `tfsdk:"json"`
+	Value      types.Number     `tfsdk:"value"`
+	TopDomains []topDomainModel `tfsdk:"top_domains"`
 }
 
 func (d *analyticsDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -166,7 +175,12 @@ func (d *analyticsDataSource) Schema(_ context.Context, _ datasource.SchemaReque
 				Required:            true,
 				Validators:          []validator.String{stringvalidator.OneOf(analyticsMetrics...)},
 			},
-			"json": dsStr("The metric as normalised JSON — use `jsondecode()`; the shape differs per metric."),
+			"json":  dsStr("The complete metric as normalised JSON. Use `jsondecode()` for responses without a documented shape."),
+			"value": dsNumber("The numeric result for `bounceRate`, `uniqueUsers` and `mitigatedCount` when available."),
+			"top_domains": dsList("Ranked results for `topDomains` when available.", map[string]schema.Attribute{
+				"key":   dsStr("Domain name."),
+				"value": dsNumber("Reported count."),
+			}),
 		},
 	}
 }
@@ -182,6 +196,52 @@ func (d *analyticsDataSource) Read(ctx context.Context, req datasource.ReadReque
 		resp.Diagnostics.AddError("Error reading analytics", err.Error())
 		return
 	}
-	cfg.JSON = jsonValue(raw)
+	cfg.fill(raw)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &cfg)...)
+}
+
+// Preserve full-precision counts and retain JSON access when TCPShield sends
+// an unfamiliar metric shape. A missing result must not turn into zero.
+func metricNumber(n json.Number) types.Number {
+	f, _, err := big.ParseFloat(n.String(), 10, 512, big.ToNearestEven)
+	if err != nil || f.IsInf() {
+		return types.NumberNull()
+	}
+	return types.NumberValue(f)
+}
+
+func (m *analyticsModel) fill(raw json.RawMessage) {
+	m.JSON = jsonValue(raw)
+	m.Value = types.NumberNull()
+	m.TopDomains = nil
+	switch m.Metric.ValueString() {
+	case "bounceRate", "uniqueUsers", "mitigatedCount":
+		var result struct {
+			Value json.Number `json:"value"`
+		}
+		if json.Unmarshal(raw, &result) == nil {
+			m.Value = metricNumber(result.Value)
+		}
+	case "topDomains":
+		// The spec shows one object. Also accept a ranked list of results.
+		raw = bytes.TrimSpace(raw)
+		if len(raw) > 0 && raw[0] == '{' {
+			raw = fmt.Appendf(nil, "[%s]", raw)
+		}
+		var results []struct {
+			Key   *string     `json:"key"`
+			Value json.Number `json:"value"`
+		}
+		if json.Unmarshal(raw, &results) != nil || results == nil {
+			return
+		}
+		domains := make([]topDomainModel, len(results))
+		for i, v := range results {
+			if v.Key == nil || v.Value == "" {
+				return
+			}
+			domains[i] = topDomainModel{Key: types.StringPointerValue(v.Key), Value: metricNumber(v.Value)}
+		}
+		m.TopDomains = domains
+	}
 }

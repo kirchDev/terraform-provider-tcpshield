@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -175,7 +176,9 @@ func networkPath(networkID int64, rest string) string {
 // *_json attributes, so whitespace in the response never surfaces as a diff.
 func jsonValue(raw json.RawMessage) types.String {
 	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&v); err != nil || !json.Valid(raw) {
 		return types.StringValue(strings.TrimSpace(string(raw)))
 	}
 	b, _ := json.Marshal(v)

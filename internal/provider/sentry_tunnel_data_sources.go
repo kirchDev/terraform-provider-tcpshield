@@ -12,6 +12,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/kirchDev/terraform-provider-tcpshield/internal/client"
 )
 
 func tunnelAddressDSAttr() schema.ListNestedAttribute {
@@ -318,8 +320,39 @@ func NewSentryTunnelAnalyticsDataSource() datasource.DataSource {
 type sentryTunnelAnalyticsDataSource struct{ dataSourceBase }
 
 type sentryTunnelAnalyticsModel struct {
-	TunnelID types.Int64  `tfsdk:"tunnel_id"`
-	JSON     types.String `tfsdk:"json"`
+	TunnelID types.Int64        `tfsdk:"tunnel_id"`
+	JSON     types.String       `tfsdk:"json"`
+	Ingress  []sentryPointModel `tfsdk:"ingress"`
+	Egress   []sentryPointModel `tfsdk:"egress"`
+	Max      types.Number       `tfsdk:"max"`
+}
+
+type sentryPointModel struct {
+	Time  types.String `tfsdk:"time"`
+	Value types.Number `tfsdk:"value"`
+}
+
+type apiSentryPoint struct {
+	Time  *string     `json:"time"`
+	Value json.Number `json:"value"`
+}
+
+func sentryPoints(in []apiSentryPoint) []sentryPointModel {
+	if in == nil {
+		return nil
+	}
+	out := make([]sentryPointModel, len(in))
+	for i, p := range in {
+		out[i] = sentryPointModel{Time: types.StringPointerValue(p.Time), Value: metricNumber(p.Value)}
+	}
+	return out
+}
+
+func sentryPointList(desc string) schema.ListNestedAttribute {
+	return dsList(desc, map[string]schema.Attribute{
+		"time":  dsStr("Timestamp of the sample."),
+		"value": dsNumber("Recorded bandwidth value."),
+	})
 }
 
 func (d *sentryTunnelAnalyticsDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -331,7 +364,10 @@ func (d *sentryTunnelAnalyticsDataSource) Schema(_ context.Context, _ datasource
 		MarkdownDescription: "Reads a Sentry tunnel's ingress/egress time series.",
 		Attributes: map[string]schema.Attribute{
 			"tunnel_id": dsRequiredInt("Sentry tunnel id."),
-			"json":      dsStr("`{ingress: [{value, time}], egress: [...], max}` as normalised JSON — use `jsondecode()`."),
+			"json":      dsStr("Complete analytics response as normalised JSON."),
+			"ingress":   sentryPointList("Inbound bandwidth samples, when available."),
+			"egress":    sentryPointList("Outbound bandwidth samples, when available."),
+			"max":       dsNumber("Maximum recorded value, when available."),
 		},
 	}
 }
@@ -347,8 +383,23 @@ func (d *sentryTunnelAnalyticsDataSource) Read(ctx context.Context, req datasour
 		resp.Diagnostics.AddError("Error reading Sentry tunnel analytics", err.Error())
 		return
 	}
-	cfg.JSON = jsonValue(raw)
+	cfg.fill(raw)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &cfg)...)
+}
+
+func (m *sentryTunnelAnalyticsModel) fill(raw json.RawMessage) {
+	m.JSON = jsonValue(raw)
+	m.Ingress, m.Egress, m.Max = nil, nil, types.NumberNull()
+	var result struct {
+		Ingress []apiSentryPoint `json:"ingress"`
+		Egress  []apiSentryPoint `json:"egress"`
+		Max     json.Number      `json:"max"`
+	}
+	if client.DecodeOne(raw, &result) == nil {
+		m.Ingress = sentryPoints(result.Ingress)
+		m.Egress = sentryPoints(result.Egress)
+		m.Max = metricNumber(result.Max)
+	}
 }
 
 // NewSentryTunnelFiltersDataSource lists the protocol filters a Sentry tunnel
