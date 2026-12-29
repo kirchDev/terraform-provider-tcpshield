@@ -263,6 +263,10 @@ func defaultsFor(collection string, id int64) map[string]any {
 		d["location"] = "ANY"
 		d["endpoint_public_key"] = "generated-public-key"
 		d["endpoint_private_key"] = "generated-private-key"
+		d["tunnel_users"] = []map[string]any{{
+			"tunnel_id": id, "user_id": 42, "permission_id": 1, "verified": false,
+		}}
+		d["ingress"] = uint64(1<<64 - 1)
 		d["tunnel_addresses"] = []map[string]any{{
 			"ip_address_public": "198.51.100.1", "ip_address_private": "10.0.0.1",
 			"peer_ip_address_private": "10.0.0.2", "location": "ANY",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"net/http"
 	"sort"
 	"strconv"
@@ -25,53 +26,56 @@ func tunnelAddressDSAttr() schema.ListNestedAttribute {
 	})
 }
 
+func tunnelUserDSAttr() schema.ListNestedAttribute {
+	return dsList("Users and permission ids associated with the tunnel.", map[string]schema.Attribute{
+		"tunnel_id":     dsInt("Associated tunnel id."),
+		"user_id":       dsInt("User id."),
+		"permission_id": dsInt("Permission id."),
+		"verified":      dsBool("Verification status, or null when unavailable."),
+	})
+}
+
 func sentryTunnelDSAttrs() map[string]schema.Attribute {
 	return map[string]schema.Attribute{
 		"id":                         dsInt("Numeric tunnel id."),
 		"name":                       dsStr("Tunnel name."),
-		"endpoint_peer":              dsStr("Public address of the origin's WireGuard peer."),
+		"endpoint_peer":              dsStr("Public address of the origin's tunnel endpoint."),
 		"bind_port":                  dsInt("Port the tunnel binds on TCPShield's side."),
 		"location":                   dsStr("Location key."),
-		"endpoint_public_key":        dsStr("WireGuard public key of the origin's endpoint."),
-		"endpoint_private_key":       dsSensitiveStr("WireGuard private key generated for the origin's endpoint."),
+		"endpoint_public_key":        dsStr("Public key of the origin's endpoint."),
+		"endpoint_private_key":       dsSensitiveStr("Private key generated for the origin's endpoint."),
 		"tunnel_addresses":           tunnelAddressDSAttr(),
-		"current_bandwidth_usage":    dsInt("Current bandwidth usage in bytes."),
-		"month_bandwidth_usage":      dsInt("Bandwidth used this month in bytes."),
-		"cumulative_bandwidth_usage": dsInt("Total bandwidth used in bytes."),
-		"ingress":                    dsInt("Ingress in bytes."),
-		"egress":                     dsInt("Egress in bytes."),
+		"tunnel_users":               tunnelUserDSAttr(),
+		"current_bandwidth_usage":    dsNumber("Current bandwidth usage in bytes."),
+		"month_bandwidth_usage":      dsNumber("Bandwidth used this month in bytes."),
+		"cumulative_bandwidth_usage": dsNumber("Total bandwidth used in bytes."),
+		"ingress":                    dsNumber("Ingress in bytes."),
+		"egress":                     dsNumber("Egress in bytes."),
 		"created_at":                 dsStr("Creation timestamp."),
+		"updated_at":                 dsStr("Last update timestamp, when available."),
 	}
 }
 
+// Keep changing usage counters on data sources. TCPShield uses the full
+// unsigned 64-bit range, which is representable by Terraform's number type.
 type sentryTunnelDSModel struct {
-	ID                       types.Int64  `tfsdk:"id"`
-	Name                     types.String `tfsdk:"name"`
-	EndpointPeer             types.String `tfsdk:"endpoint_peer"`
-	BindPort                 types.Int64  `tfsdk:"bind_port"`
-	Location                 types.String `tfsdk:"location"`
-	EndpointPublicKey        types.String `tfsdk:"endpoint_public_key"`
-	EndpointPrivateKey       types.String `tfsdk:"endpoint_private_key"`
-	TunnelAddresses          types.List   `tfsdk:"tunnel_addresses"`
-	CurrentBandwidthUsage    types.Int64  `tfsdk:"current_bandwidth_usage"`
-	MonthBandwidthUsage      types.Int64  `tfsdk:"month_bandwidth_usage"`
-	CumulativeBandwidthUsage types.Int64  `tfsdk:"cumulative_bandwidth_usage"`
-	Ingress                  types.Int64  `tfsdk:"ingress"`
-	Egress                   types.Int64  `tfsdk:"egress"`
-	CreatedAt                types.String `tfsdk:"created_at"`
+	sentryTunnelModel
+	CurrentBandwidthUsage    types.Number `tfsdk:"current_bandwidth_usage"`
+	MonthBandwidthUsage      types.Number `tfsdk:"month_bandwidth_usage"`
+	CumulativeBandwidthUsage types.Number `tfsdk:"cumulative_bandwidth_usage"`
+	Ingress                  types.Number `tfsdk:"ingress"`
+	Egress                   types.Number `tfsdk:"egress"`
 }
 
+func counter(n uint64) types.Number { return types.NumberValue(new(big.Float).SetUint64(n)) }
+
 func (m *sentryTunnelDSModel) fill(t apiSentryTunnel, diags *diagsT) {
-	var base sentryTunnelModel
-	base.fill(t, diags)
-	m.ID, m.Name, m.EndpointPeer, m.BindPort = base.ID, base.Name, base.EndpointPeer, base.BindPort
-	m.Location, m.EndpointPublicKey, m.EndpointPrivateKey = base.Location, base.EndpointPublicKey, base.EndpointPrivateKey
-	m.TunnelAddresses, m.CreatedAt = base.TunnelAddresses, base.CreatedAt
-	m.CurrentBandwidthUsage = types.Int64Value(t.CurrentBandwidthUsage)
-	m.MonthBandwidthUsage = types.Int64Value(t.MonthBandwidthUsage)
-	m.CumulativeBandwidthUsage = types.Int64Value(t.CumulativeBandwidthUsage)
-	m.Ingress = types.Int64Value(t.Ingress)
-	m.Egress = types.Int64Value(t.Egress)
+	m.sentryTunnelModel.fill(t, diags)
+	m.CurrentBandwidthUsage = counter(t.CurrentBandwidthUsage)
+	m.MonthBandwidthUsage = counter(t.MonthBandwidthUsage)
+	m.CumulativeBandwidthUsage = counter(t.CumulativeBandwidthUsage)
+	m.Ingress = counter(t.Ingress)
+	m.Egress = counter(t.Egress)
 }
 
 // NewSentryTunnelDataSource reads one Sentry tunnel, usage counters included.
@@ -265,8 +269,8 @@ func (d *sentryTunnelSetupScriptDataSource) Metadata(_ context.Context, req data
 
 func (d *sentryTunnelSetupScriptDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "The shell script that installs a Sentry tunnel's WireGuard endpoint on the origin — e.g. for cloud-init `user_data`. " +
-			"It embeds the endpoint's private key, so it is marked sensitive.",
+		MarkdownDescription: "The shell script that installs a Sentry tunnel's endpoint on the origin — e.g. for cloud-init `user_data`. " +
+			"It can contain private material. The script is marked sensitive and stored in state.",
 		Attributes: map[string]schema.Attribute{
 			"tunnel_id": dsRequiredInt("Sentry tunnel id."),
 			"script":    dsSensitiveStr("The setup script."),

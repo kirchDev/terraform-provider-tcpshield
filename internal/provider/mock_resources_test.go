@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 )
@@ -181,6 +182,8 @@ data "tcpshield_sentry_tunnel_bind_port" "p" {}`, name, end)
 				Config: cfg("sentry", 25565),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "location", "ANY"),
+					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "tunnel_users.0.user_id", "42"),
+					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "tunnel_users.0.verified", "false"),
 					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "endpoint_public_key", "generated-public-key"),
 					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "tunnel_addresses.0.ip_address_public", "198.51.100.1"),
 					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel_firewall_rule.mc", "is_active", "true"),
@@ -191,6 +194,10 @@ data "tcpshield_sentry_tunnel_bind_port" "p" {}`, name, end)
 			},
 			{
 				Config: cfg("sentry-renamed", 25570),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectKnownValue("tcpshield_sentry_tunnel.t", tfjsonpath.New("endpoint_private_key"), knownvalue.StringExact("generated-private-key")),
+					plancheck.ExpectSensitiveValue("tcpshield_sentry_tunnel.t", tfjsonpath.New("endpoint_private_key")),
+				}},
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "name", "sentry-renamed"),
 					resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "endpoint_public_key", "generated-public-key"),
@@ -199,6 +206,13 @@ data "tcpshield_sentry_tunnel_bind_port" "p" {}`, name, end)
 			},
 			liveImport("tcpshield_sentry_tunnel.t", nil),
 			liveImport("tcpshield_sentry_tunnel_firewall_rule.mc", []string{"tunnel_id"}),
+			{
+				Config: strings.Replace(cfg("sentry-renamed", 25570), "bind_port     = 40000", "bind_port = 40000\n  endpoint_public_key = \"another-key\"", 1),
+				ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectUnknownValue("tcpshield_sentry_tunnel.t", tfjsonpath.New("endpoint_private_key")),
+				}},
+				Check: resource.TestCheckResourceAttr("tcpshield_sentry_tunnel.t", "endpoint_public_key", "another-key"),
+			},
 		},
 	})
 }
@@ -290,6 +304,8 @@ data "tcpshield_sentry_tunnel_filters" "all" {}
 				resource.TestCheckResourceAttr("data.tcpshield_analytics.top", "json", `[{"key":"play.example.com","value":42}]`),
 				resource.TestCheckResourceAttrPair("data.tcpshield_bedrock_tunnel.t", "allocated_cname", "tcpshield_bedrock_tunnel.t", "allocated_cname"),
 				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel.s", "name", "sentry"),
+				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel.s", "tunnel_users.0.permission_id", "1"),
+				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnels.all", "tunnels.0.tunnel_users.0.user_id", "42"),
 				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel_analytics.s", "ingress.0.value", "1.5"),
 				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel_analytics.s", "egress.0.value", "0.5"),
 				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel_analytics.s", "max", "1.5"),

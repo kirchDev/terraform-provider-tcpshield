@@ -2,12 +2,14 @@ package provider
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
 	"slices"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 
@@ -123,5 +125,23 @@ func TestAnalyticsPreserveJSONAndKnownFields(t *testing.T) {
 	tunnel.fill(json.RawMessage(`{"unexpected":[] }`))
 	if !tunnel.Max.IsNull() || tunnel.Ingress != nil || tunnel.Egress != nil || tunnel.JSON.ValueString() != `{"unexpected":[]}` {
 		t.Error("missing fallback JSON")
+	}
+}
+
+func TestSentryUserAndCounterValues(t *testing.T) {
+	var diags diag.Diagnostics
+	yes, no := true, false
+	users := tunnelUsers([]apiTunnelUser{{Verified: &yes}, {Verified: &no}, {}}, &diags)
+	if diags.HasError() {
+		t.Fatal(diags)
+	}
+	for i, want := range []types.Bool{types.BoolValue(true), types.BoolValue(false), types.BoolNull()} {
+		got := users.Elements()[i].(types.Object).Attributes()["verified"]
+		if !got.Equal(want) {
+			t.Errorf("verified[%d]=%v, want %v", i, got, want)
+		}
+	}
+	if got := counter(math.MaxUint64).ValueBigFloat().Text('f', 0); got != "18446744073709551615" {
+		t.Errorf("max counter rounded to %s", got)
 	}
 }
