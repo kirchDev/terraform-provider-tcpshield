@@ -1,5 +1,15 @@
 # Changelog
 
+# 0.2.0 (2026-12-29)
+
+## ⚠ BREAKING CHANGES
+
+- **provider:** manage Bedrock certificates and expand TCPShield API coverage (#25, [7daf7a1](https://github.com/kirchdev/terraform-provider-tcpshield/commit/7daf7a1b0069d71073de1611f3ac69ab20c6aaef)) [#123](https://github.com/kirchdev/terraform-provider-tcpshield/issues/123)
+
+## Bug Fixes
+
+- send only planned HTTPS signaling values (#27, [f75625b](https://github.com/kirchdev/terraform-provider-tcpshield/commit/f75625b6076a9c337c3dca1776a504496ccb7c58))
+
 ## [0.1.2](https://github.com/kirchDev/terraform-provider-tcpshield/compare/v0.1.1...v0.1.2) (2026-10-12)
 
 
