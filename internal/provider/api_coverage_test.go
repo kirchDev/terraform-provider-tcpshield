@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -8,14 +9,296 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 
 	"github.com/kirchDev/terraform-provider-tcpshield/internal/client"
 )
+
+const tunnelAddr = "tcpshield_bedrock_tunnel.t"
+
+func signalingConfig(name, arg string) string {
+	return fmt.Sprintf(`
+resource "tcpshield_bedrock_tunnel" "t" {
+  network_id     = 4
+  backend_set_id = 5
+  name           = %q
+  location       = "ANY"
+  %s
+}
+data "tcpshield_bedrock_tunnel" "t" {
+  network_id = 4
+  id         = tcpshield_bedrock_tunnel.t.id
+  depends_on = [tcpshield_bedrock_tunnel.t]
+}
+data "tcpshield_bedrock_tunnels" "all" {
+  network_id = 4
+  depends_on = [tcpshield_bedrock_tunnel.t]
+}
+`, name, arg)
+}
+
+func TestAccMockBedrockHTTPSSignaling(t *testing.T) {
+	m := newMockTCPShield(t)
+	m.omitSignalingDetail = true // The panel gets the setting from the list.
+	m.items[999] = &mockItem{collection: "/networks/6/bedrockTunnel", attrs: map[string]any{"https_signaling": true}}
+	cfg := signalingConfig
+	const addr = tunnelAddr
+	check := func(value string) resource.TestCheckFunc {
+		return resource.ComposeAggregateTestCheckFunc(
+			resource.TestCheckResourceAttr(addr, "https_signaling", value),
+			resource.TestCheckResourceAttr(addr, "https_signaling_observed", value),
+			resource.TestCheckResourceAttr("data."+addr, "https_signaling", value),
+			resource.TestCheckResourceAttr("data.tcpshield_bedrock_tunnels.all", "tunnels.0.https_signaling", value))
+	}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{Config: cfg("omitted", ""), Check: resource.TestCheckNoResourceAttr(addr, "https_signaling")},
+			{Config: cfg("enabled", "https_signaling = true"), Check: check("true")},
+			liveImport(addr, []string{"network_id"}),
+			{Config: cfg("keep", ""), Check: check("true")},
+			{Config: cfg("disabled", "https_signaling = false"), Check: check("false")},
+			liveImport(addr, []string{"network_id"}),
+			{Config: cfg("still disabled", ""), Check: check("false")},
+			{PreConfig: func() {
+				m.mu.Lock()
+				delete(m.items, 999)
+				m.mu.Unlock()
+			},
+				Config: strings.ReplaceAll(cfg("explicit", "https_signaling = false"), "= 4", "= 6"), Check: check("false")},
+		},
+	})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !slices.Equal(m.signaling, []any{nil, true, true, false, false, false}) {
+		t.Errorf("wrong https_signaling requests: %v", m.signaling)
+	}
+}
+
+func TestAccMockBedrockUnreportedSignaling(t *testing.T) {
+	for _, setting := range []string{"true", "false"} {
+		t.Run(setting, func(t *testing.T) {
+			m := newMockTCPShield(t)
+			m.omitSignalingDetail, m.omitSignalingList = true, true
+			cfg := signalingConfig("bedrock", "https_signaling = "+setting)
+			rename := signalingConfig("renamed", "https_signaling = "+setting)
+			noop := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction(tunnelAddr, plancheck.ResourceActionNoop),
+			}}
+			check := resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(tunnelAddr, "id", "1001"),
+				resource.TestCheckResourceAttr(tunnelAddr, "allocated_cname", "1001.bedrock.tcpshield.com"),
+				resource.TestCheckResourceAttr(tunnelAddr, "https_signaling", setting),
+				resource.TestCheckNoResourceAttr(tunnelAddr, "https_signaling_observed"),
+				resource.TestCheckNoResourceAttr("data."+tunnelAddr, "https_signaling"),
+				resource.TestCheckNoResourceAttr("data.tcpshield_bedrock_tunnels.all", "tunnels.0.https_signaling"),
+			)
+			resource.Test(t, resource.TestCase{
+				ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+				Steps: []resource.TestStep{
+					{Config: cfg, Check: check},
+					{Config: cfg, Check: check, ConfigPlanChecks: noop},
+					{Config: rename, Check: check, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(tunnelAddr, plancheck.ResourceActionUpdate),
+					}}},
+					{Config: rename, Check: check, ConfigPlanChecks: noop},
+					{Config: signalingConfig("another rename", ""), ExpectError: regexp.MustCompile("Cannot preserve HTTPS signaling")},
+				},
+			})
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			want := setting == "true"
+			if !slices.Equal(m.signaling, []any{want, want}) || countRequest(m.requests, "PATCH /networks/4/bedrockTunnels/1001") != 1 ||
+				countRequest(m.requests, "DELETE /networks/4/bedrockTunnels/1001") != 1 {
+				t.Errorf("unexpected replacement or update: %v", m.requests)
+			}
+		})
+	}
+}
+
+func TestAccMockBedrockConflictingSignaling(t *testing.T) {
+	m := newMockTCPShield(t)
+	m.ignoreSignaling = true
+	cfg := signalingConfig("bedrock", "https_signaling = true")
+	update := resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+		plancheck.ExpectResourceAction(tunnelAddr, plancheck.ResourceActionUpdate),
+	}}
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{Config: cfg, ExpectNonEmptyPlan: true, Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(tunnelAddr, "id", "1001"),
+				resource.TestCheckResourceAttr(tunnelAddr, "https_signaling_observed", "false"),
+			)},
+			{Config: cfg, ConfigPlanChecks: update, ExpectError: regexp.MustCompile("HTTPS signaling was not confirmed")},
+			{Config: cfg, ConfigPlanChecks: update, PreConfig: func() {
+				m.mu.Lock()
+				m.ignoreSignaling = false
+				m.mu.Unlock()
+			}, Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(tunnelAddr, "id", "1001"),
+				resource.TestCheckResourceAttr(tunnelAddr, "https_signaling_observed", "true"),
+			)},
+		},
+	})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if countRequest(m.requests, "POST /networks/4/bedrockTunnels") != 1 || countRequest(m.requests, "PATCH /networks/4/bedrockTunnels/1001") != 2 {
+		t.Errorf("setting drift replaced the tunnel: %v", m.requests)
+	}
+}
+
+type changeSignalingAfterPlan struct{ mock *mockTCPShield }
+
+func (c changeSignalingAfterPlan) CheckPlan(_ context.Context, _ plancheck.CheckPlanRequest, _ *plancheck.CheckPlanResponse) {
+	c.mock.mu.Lock()
+	defer c.mock.mu.Unlock()
+	c.mock.items[1001].attrs["https_signaling"] = true
+}
+
+func TestAccMockBedrockSignalingChangedInPanel(t *testing.T) {
+	m := newMockTCPShield(t)
+	rename := signalingConfig("renamed", "")
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{Config: signalingConfig("bedrock", "https_signaling = false")},
+			{Config: rename, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				changeSignalingAfterPlan{m},
+			}}, ExpectError: regexp.MustCompile("HTTPS signaling changed")},
+			{Config: rename, Check: resource.TestCheckResourceAttr(tunnelAddr, "https_signaling_observed", "true")},
+			{Config: signalingConfig("again", ""), PreConfig: func() {
+				m.mu.Lock()
+				m.omitSignalingDetail, m.omitSignalingList = true, true
+				m.mu.Unlock()
+			}, ExpectError: regexp.MustCompile("Cannot preserve HTTPS signaling")},
+		},
+	})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !slices.Equal(m.signaling, []any{false, true}) {
+		t.Errorf("stale or unconfirmed signaling reached PATCH: %v", m.signaling)
+	}
+}
+
+func TestAccMockBedrockImportUnreportedSignaling(t *testing.T) {
+	m := newMockTCPShield(t)
+	m.omitSignalingDetail, m.omitSignalingList = true, true
+	m.items[101] = &mockItem{collection: "/networks/4/bedrockTunnel", attrs: map[string]any{
+		"name": "bedrock", "backend_set_id": 5, "location": "ANY", "https_signaling": true,
+	}}
+	cfg := signalingConfig("bedrock", "")
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{Config: cfg, ResourceName: tunnelAddr, ImportState: true, ImportStateId: "4/101", ImportStatePersist: true},
+			{Config: cfg, Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckNoResourceAttr(tunnelAddr, "https_signaling"),
+				resource.TestCheckNoResourceAttr(tunnelAddr, "https_signaling_observed"),
+			)},
+		},
+	})
+}
+
+func TestAccMockBedrockSignalingUpdateWithoutEcho(t *testing.T) {
+	m := newMockTCPShield(t)
+	m.omitSignalingDetail, m.omitSignalingList = true, true
+	enabled := signalingConfig("bedrock", "https_signaling = true")
+	requestOnly := resource.ComposeAggregateTestCheckFunc(
+		resource.TestCheckResourceAttr(tunnelAddr, "https_signaling", "true"),
+		resource.TestCheckNoResourceAttr(tunnelAddr, "https_signaling_observed"),
+	)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{Config: signalingConfig("bedrock", "")},
+			{Config: enabled, Check: requestOnly},
+			{Config: enabled, Check: requestOnly, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction(tunnelAddr, plancheck.ResourceActionNoop),
+			}}},
+			{Config: signalingConfig("renamed", ""), ExpectError: regexp.MustCompile("Cannot preserve HTTPS signaling")},
+			// A later observation takes precedence over the stored request.
+			{Config: enabled, PreConfig: func() {
+				m.mu.Lock()
+				m.items[1001].attrs["https_signaling"] = false
+				m.omitSignalingList = false
+				m.mu.Unlock()
+			}, ConfigPlanChecks: resource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				plancheck.ExpectResourceAction(tunnelAddr, plancheck.ResourceActionUpdate),
+			}}, Check: resource.TestCheckResourceAttr(tunnelAddr, "https_signaling_observed", "true")},
+			{Config: signalingConfig("renamed", ""), Check: resource.TestCheckResourceAttr(tunnelAddr, "https_signaling_observed", "true")},
+		},
+	})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !slices.Equal(m.signaling, []any{nil, true, true, true}) {
+		t.Errorf("unexpected writes after a missing echo: %v", m.signaling)
+	}
+}
+
+func TestAccMockBedrockSignalingDisappearsAfterPatch(t *testing.T) {
+	m := newMockTCPShield(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			m.mu.Lock()
+			m.omitSignalingDetail, m.omitSignalingList = true, true
+			m.mu.Unlock()
+		}
+		m.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	t.Setenv("TCPSHIELD_ENDPOINT", srv.URL)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{Config: signalingConfig("bedrock", "https_signaling = true")},
+			{Config: signalingConfig("rename", ""), ExpectError: regexp.MustCompile(signalingUnconfirmed)},
+			{Config: signalingConfig("another rename", ""), ExpectError: regexp.MustCompile("Cannot preserve HTTPS signaling")},
+		},
+	})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !slices.Equal(m.signaling, []any{true, true}) {
+		t.Errorf("unconfirmed implicit setting was repeated: %v", m.signaling)
+	}
+}
+
+func TestBedrockSignalingByID(t *testing.T) {
+	for _, tt := range []struct {
+		name, detail, list string
+		want               types.Bool
+		wantErr            bool
+	}{
+		{"detail wins", "false", "", types.BoolValue(false), false},
+		{"other id first", "null", `[{"id":7,"https_signaling":false},{"id":42,"https_signaling":true}]`, types.BoolValue(true), false},
+		{"unrecognized extension", `"disabled"`, `[{"id":42,"https_signaling":0}]`, types.BoolNull(), false},
+		{"only another tunnel", "", `[{"id":7,"https_signaling":true}]`, types.BoolNull(), true},
+		{"duplicate id", "", `[{"id":42,"https_signaling":true},{"id":42,"https_signaling":false}]`, types.BoolNull(), true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/networks/4/bedrockTunnels" || tt.list == "" {
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					w.WriteHeader(404)
+					return
+				}
+				_, _ = fmt.Fprint(w, tt.list)
+			}))
+			defer srv.Close()
+			tunnel := apiBedrockTunnel{ID: 42, HTTPSSignaling: json.RawMessage(tt.detail)}
+			err := tunnel.resolveSignaling(t.Context(), client.New(srv.URL, "test", "test"), 4)
+			if (err != nil) != tt.wantErr || !tunnel.signaling().Equal(tt.want) {
+				t.Errorf("unexpected observation: %v, %v", tunnel.signaling(), err)
+			}
+		})
+	}
+}
 
 func TestAccMockFirewallLookups(t *testing.T) {
 	m := newMockTCPShield(t)

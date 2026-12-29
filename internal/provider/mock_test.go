@@ -23,11 +23,15 @@ import (
 // Entities live in one id space; a collection path selects the entities of one
 // parent, and an item path ends in the entity's id.
 type mockTCPShield struct {
-	mu       sync.Mutex
-	profile  map[string]any
-	nextID   int64
-	items    map[int64]*mockItem
-	requests []string
+	mu                  sync.Mutex
+	profile             map[string]any
+	nextID              int64
+	items               map[int64]*mockItem
+	requests            []string
+	signaling           []any // nil when omitted on the wire, distinct from false
+	omitSignalingDetail bool
+	omitSignalingList   bool
+	ignoreSignaling     bool
 }
 
 type mockItem struct {
@@ -47,6 +51,16 @@ func newMockTCPShield(t *testing.T) *mockTCPShield {
 	t.Setenv("TCPSHIELD_API_KEY", "test")
 	accEnv(t)
 	return m
+}
+
+func countRequest(requests []string, want string) int {
+	n := 0
+	for _, got := range requests {
+		if got == want {
+			n++
+		}
+	}
+	return n
 }
 
 // collectionKey canonicalises a collection path: the Sentry firewall is created
@@ -146,7 +160,14 @@ func (m *mockTCPShield) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case http.MethodPost:
 			m.nextID++
 			attrs := defaultsFor(key, m.nextID)
-			for k, v := range decodeBody(r) {
+			b := decodeBody(r)
+			if strings.HasSuffix(key, "/bedrockTunnel") {
+				m.signaling = append(m.signaling, b["https_signaling"])
+				if m.ignoreSignaling {
+					b["https_signaling"] = false
+				}
+			}
+			for k, v := range b {
 				attrs[k] = v
 			}
 			m.items[m.nextID] = &mockItem{collection: key, attrs: attrs}
@@ -167,6 +188,12 @@ func (m *mockTCPShield) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, m.view(id, it, false))
 	case http.MethodPatch, http.MethodPut:
 		b := decodeBody(r)
+		if strings.HasSuffix(it.collection, "/bedrockTunnel") {
+			m.signaling = append(m.signaling, b["https_signaling"])
+			if m.ignoreSignaling {
+				b["https_signaling"] = false
+			}
+		}
 		if replaces(it.collection) {
 			fresh := defaultsFor(it.collection, id)
 			for k, v := range it.attrs {
@@ -211,6 +238,9 @@ func (m *mockTCPShield) view(id int64, it *mockItem, inList bool) map[string]any
 		} else {
 			delete(out, "id")
 		}
+	}
+	if strings.HasSuffix(it.collection, "/bedrockTunnel") && ((inList && m.omitSignalingList) || (!inList && m.omitSignalingDetail)) {
+		delete(out, "https_signaling")
 	}
 	return out
 }
