@@ -86,16 +86,41 @@ The specification defines `SubUserResponse` without a path or operation using it
 
 The resource exposes `https_signaling_observed` separately from the request. A missing detail value triggers a lookup by tunnel id in the network's list. A null observation means neither endpoint confirmed the setting. The data sources report only observed values.
 
-If creation succeeds but the HTTPS request is missing or contradicted in the response, the provider warns and keeps the tunnel and its CNAME. Check the observed value and the panel before relying on HTTPS. Refresh uses any reported value so that a disagreement plans an in-place update. Without an observation, only a previous explicit request can remain in `https_signaling`. An import without an observation leaves both fields null.
+If creation succeeds but the HTTPS request is missing or contradicted in the response, the provider warns and keeps the tunnel and its CNAME. Check the observed value and the panel before relying on HTTPS. Refresh uses the reported value. A disagreement with an explicit request plans an in-place update unless `ignore_changes` excludes the setting. Without an observation, only a previous explicit request can remain in `https_signaling`. An import without an observation leaves both fields null.
 
-If an explicit HTTPS request succeeds on PATCH but neither endpoint reports the setting, the provider warns, retains the request and leaves `https_signaling_observed` null. Applying the same configuration again will not repeat the PATCH. A conflicting boolean fails the update and exposes the observed value. Check the panel before relying on an unconfirmed setting.
+If an explicit HTTPS request succeeds on PATCH but neither endpoint reports the setting, the provider warns, retains the request and leaves `https_signaling_observed` null. An unchanged, unconfirmed request alone does not trigger another PATCH. A conflicting boolean fails the update and exposes the observed value. Check the panel before relying on an unconfirmed setting.
 
-When the argument is omitted, creation uses the server default. Before a full PATCH the provider reads the current boolean again, including an explicit false from the service. It stops before writing if a known value disappears or the plan is stale. If the setting has never been available, the provider warns and omits the field. In that case the server could reset an unreported panel setting. Explicitly configure the desired value to protect it. If the provider sends a freshly read setting to preserve it and cannot confirm the write, the update fails. Avoid concurrent panel edits because the API documents no conditional write between the final read and PATCH.
+Omitting `https_signaling` on creation uses the server default. A planned change, including an explicit `false`, sends the new value. When a different field changes and the plan keeps the signaling value, the provider reads the tunnel again before the full PATCH. This extra lookup also applies to an unchanged explicit value. If the detail response omits the setting, the provider checks the tunnel by id in the network list. A failed lookup, a previously observed value that disappears, or a fresh value that disagrees with the plan stops the update before writing. Check the current value in the panel, resolve any read error and review a fresh plan. If the setting stays unreported, you can set `https_signaling` explicitly to the intended value. In that case, leave it out of `ignore_changes` and review the new plan before applying.
+
+An earlier explicit request can remain in `https_signaling` with `https_signaling_observed` set to null. If the fresh lookup also returns no value, a matching explicit request can be sent again. Removing that argument or using `ignore_changes` to suppress a different input blocks a rename or other update while the request is unconfirmed.
+
+To keep the stored request, check that the value of `https_signaling` in state agrees with the panel and your intent. Only then set the argument to that value and review a new plan. The next update can resend it. Otherwise wait for TCPShield to report the setting. To change it deliberately, remove the relevant `ignore_changes` entry, configure the intended value and check that the plan shows the change.
+
+If no value has ever been requested or reported, an update without a signaling request warns and omits the field. The server could reset an unreported panel setting. If a freshly read boolean is sent solely to preserve the setting and cannot be confirmed after PATCH, the update fails. Avoid concurrent panel edits because the API documents no conditional write between the final read and PATCH.
 
 ### Upgrading from 0.1.2
 
 > [!WARNING]
-> **Breaking change for network outputs.** `webhook_url` is sensitive on `tcpshield_network` and both network data sources. Root outputs containing the URL, including entire network objects, need `sensitive = true`. Alternatively, expose only selected public fields.
+> **Breaking change for network outputs.** `webhook_url` is sensitive on `tcpshield_network` and both network data sources. After upgrading, a plan can fail with `Output refers to sensitive values` if a root output includes the URL without `sensitive = true`. `init -upgrade` alone does not mark existing outputs as sensitive.
+
+A root output can include the URL directly, in a network object or in a list of networks. Switching straight to public fields, renaming the output or removing it can expose the old URL in the plan, even if the new output is sensitive.
+
+Keep logs, state and saved plans private, including plan files written by failed runs. Queries for individual outputs and JSON output can still reveal the URL.
+
+1. **Mark the existing outputs.** Before upgrading from 0.1.2, add `sensitive = true` to each affected output. If you have already upgraded, do this now. Keep each name and `value` expression unchanged.
+
+   Both CLIs can report `No changes.` while the flag is still pending. Exit code 2 with `-detailed-exitcode` alone cannot tell you what changed. In a protected environment, review the actions under `output_changes` and `resource_changes` in the saved plan JSON without printing values. Apply that exact plan only if planning succeeded, the plan text hides the URL and the only changes are the intended output updates.
+
+   The flag is saved in state only on apply. In the same workspace, check each original output name with Bash and `jq`. Turn off logging and tracing. Replace `old_name` for each output and use `tofu` instead of `terraform` for OpenTofu. Stop unless every check prints `sensitive = true`.
+
+   ```bash
+   (
+     set -o pipefail
+     terraform output -json | jq -e '.["old_name"].sensitive == true'
+   ) >/dev/null 2>&1 && echo 'sensitive = true'
+   ```
+
+2. **Use a separate plan** to select public fields such as `id` and `name`, rename the outputs or remove them. New outputs, including any new names chosen in this step, must expose only public fields or set `sensitive = true`. Review this plan privately for unintended changes or exposed values before applying it or sharing any plan text.
 
 The [OpenTofu](https://opentofu.org/docs/language/expressions/version-constraints/) and [Terraform](https://developer.hashicorp.com/terraform/language/expressions/version-constraints) constraint `~> 0.1` allows any stable 0.x release from 0.1.0, including 0.2.0. Use `~> 0.1.2` to stay on 0.1.x while preparing outputs. After migrating, choose a published release with the new features and constrain its minor line, for example `~> 0.2.0` once available. Review the lock file and regenerate saved plans. Existing resource addresses and import formats remain valid. Protect state access for webhooks, Sentry keys and setup scripts.
 

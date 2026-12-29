@@ -28,7 +28,7 @@ Declare DDoS protection in HCL. The [coverage guide](API_COVERAGE.md) maps the p
 > **Pre-1.0.** Check [test status](#-test-status) before using features that require a higher plan. Pin a release that includes the resources you need. The October 2026 certificate endpoints were added after provider 0.1.2.
 
 > [!WARNING]
-> **Breaking change for network outputs after 0.1.2.** `webhook_url` is now sensitive on the network resource and both network data sources. Mark any root output containing the URL with `sensitive = true` or omit it. The old constraint `~> 0.1` also allows 0.2.0. Review the [upgrade steps](API_COVERAGE.md#upgrading-from-012) before changing versions.
+> **Breaking change for network outputs after 0.1.2.** `webhook_url` is now sensitive on the network resource and both network data sources. If an existing root output is not yet marked sensitive, even switching to public fields can expose the old URL in the plan. Follow the [upgrade steps](API_COVERAGE.md#upgrading-from-012) to save and verify `sensitive = true` in state under the original name before changing or removing the output. The old constraint `~> 0.1` also allows 0.2.0.
 
 ## 📦 Install & run
 
@@ -69,7 +69,7 @@ tofu plan
 - **🔐 Bedrock HTTPS** — request a managed certificate or upload your own, then enable NetherNet signaling on your tunnel.
 - **🔍 Verified against the live API** — the spec is loose about shapes; the provider follows what the API actually does (PATCHes that behave like PUTs, reads without ids, zero values silently ignored) and guards those traps with plan-time validation.
 - **🧭 Import** — every resource supports import. See each resource's documentation for its id format.
-- **🎯 Optional settings** — Omitted settings generally retain their live values. If `https_signaling` has never been configured or reported, the provider warns and omits it from the tunnel PATCH. TCPShield may then reset the panel setting. Configure the desired value explicitly to protect it.
+- **🎯 Optional settings** — Omitted settings generally retain their live values. Tunnel updates [recheck unchanged HTTPS signaling](API_COVERAGE.md#confirming-https-signaling) even when explicitly configured. If no value has ever been requested or reported, omitting `https_signaling` produces a warning on update. TCPShield may then reset the panel setting.
 - **🚀 OpenTofu & Terraform** — published as `kirchdev/tcpshield` on both registries.
 
 ## 🗺️ Coverage
