@@ -4,5 +4,14 @@ data "tcpshield_analytics" "users" {
 }
 
 output "unique_users" {
-  value = jsondecode(data.tcpshield_analytics.users.json).value
+  value = data.tcpshield_analytics.users.value
+}
+
+data "tcpshield_analytics" "domains" {
+  network_id = data.tcpshield_network.main.id
+  metric     = "topDomains"
+}
+
+output "ranked_domains" {
+  value = data.tcpshield_analytics.domains.top_domains
 }

@@ -32,6 +32,8 @@ data "tcpshield_bedrock_tunnel" "bedrock" {
 - `allocated_cname` (String) Hostname players connect to.
 - `backend_set_id` (Number) Backend set the tunnel forwards to.
 - `created_at` (String) Creation timestamp.
+- `https_signaling` (Boolean) NetherNet HTTPS signaling reported by TCPShield, or null when the API omits this panel field.
 - `location` (String) Ingress location.
 - `name` (String) Tunnel name.
 - `proxy_protocol` (Number) PROXY protocol mode, as the panel's numeric code.
+- `updated_at` (String) Last update timestamp, when available.

@@ -40,6 +40,7 @@ resource "tcpshield_backend_set" "lobby" {
 
 - `created_at` (String) Creation timestamp.
 - `id` (Number) Numeric backend set id.
+- `updated_at` (String) Last update timestamp, when returned by TCPShield.
 
 ## Import
 

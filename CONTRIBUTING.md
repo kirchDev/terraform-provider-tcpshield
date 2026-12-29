@@ -19,7 +19,7 @@ Requirements:
 
 - **Go 1.27+** with the patch release pinned by `toolchain` in `go.mod`, plus `golangci-lint` and `govulncheck`.
 - Node **24+** and the **pnpm 12** version pinned by `packageManager` in `package.json` for linting, formatting, hooks and release tooling.
-- `git`; OpenTofu or Terraform to load the built binary
+- `git` and OpenTofu or Terraform to load the built binary. Version 1.11 or later is needed for certificate upload tests.
 - A TCPShield API key (`TCPSHIELD_API_KEY`) and a free network slot if you want to run the live tests
 
 Clone and install:

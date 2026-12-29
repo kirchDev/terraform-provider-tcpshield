@@ -36,4 +36,5 @@ data "tcpshield_domain" "play" {
 - `bac` (Boolean) The domain's BAC switch, as shown in the TCPShield panel.
 - `backend_set_id` (Number) Backend set the domain forwards to.
 - `created_at` (String) Creation timestamp.
+- `updated_at` (String) Last update timestamp, when available.
 - `verified` (Boolean) Whether TCPShield has verified the domain's DNS.

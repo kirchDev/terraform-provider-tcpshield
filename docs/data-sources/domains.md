@@ -40,4 +40,5 @@ Read-Only:
 - `id` (Number) Numeric domain id.
 - `name` (String) Fully qualified domain name.
 - `network_id` (Number) Network the domain belongs to.
+- `updated_at` (String) Last update timestamp, when available.
 - `verified` (Boolean) Whether TCPShield has verified the domain's DNS.

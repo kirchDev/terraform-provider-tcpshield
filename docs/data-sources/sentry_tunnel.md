@@ -36,14 +36,16 @@ output "monthly_bytes" {
 - `cumulative_bandwidth_usage` (Number) Total bandwidth used in bytes.
 - `current_bandwidth_usage` (Number) Current bandwidth usage in bytes.
 - `egress` (Number) Egress in bytes.
-- `endpoint_peer` (String) Public address of the origin's WireGuard peer.
-- `endpoint_private_key` (String, Sensitive) WireGuard private key generated for the origin's endpoint.
-- `endpoint_public_key` (String) WireGuard public key of the origin's endpoint.
+- `endpoint_peer` (String) Public address of the origin's tunnel endpoint.
+- `endpoint_private_key` (String, Sensitive) Private key generated for the origin's endpoint.
+- `endpoint_public_key` (String) Public key of the origin's endpoint.
 - `ingress` (Number) Ingress in bytes.
 - `location` (String) Location key.
 - `month_bandwidth_usage` (Number) Bandwidth used this month in bytes.
 - `name` (String) Tunnel name.
 - `tunnel_addresses` (Attributes List) Addresses allocated to the tunnel. (see [below for nested schema](#nestedatt--tunnel_addresses))
+- `tunnel_users` (Attributes List) Users and permission ids associated with the tunnel. (see [below for nested schema](#nestedatt--tunnel_users))
+- `updated_at` (String) Last update timestamp, when available.
 
 <a id="nestedatt--tunnel_addresses"></a>
 ### Nested Schema for `tunnel_addresses`
@@ -54,3 +56,14 @@ Read-Only:
 - `ip_address_public` (String) Public IP clients connect to.
 - `location` (String) Location of the address.
 - `peer_ip_address_private` (String) Private tunnel IP of the origin.
+
+
+<a id="nestedatt--tunnel_users"></a>
+### Nested Schema for `tunnel_users`
+
+Read-Only:
+
+- `permission_id` (Number) Permission id.
+- `tunnel_id` (Number) Associated tunnel id.
+- `user_id` (Number) User id.
+- `verified` (Boolean) Verification status, or null when unavailable.

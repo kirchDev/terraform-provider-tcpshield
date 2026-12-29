@@ -4,11 +4,14 @@ page_title: "tcpshield_bedrock_tunnel Resource - tcpshield"
 subcategory: ""
 description: |-
   A Bedrock tunnel: protected UDP ingress for Minecraft Bedrock Edition, forwarding to a backend set. Players connect to allocated_cname. Needs a plan with Geyser support (Premium or Enterprise) — on Pro the API answers You cannot add any more bedrock tunnels. Not yet verified against the live API.
+  After creation, check https_signaling_observed. A missing or conflicting response produces a warning and keeps the tunnel and its CNAME. Refresh uses the value reported by the detail or list endpoint. If neither reports a value, only an earlier explicit request is retained. An update with an omitted setting reads it again before PATCH. If a previously known value disappears or the plan is stale, the provider stops before writing. After an explicit update, a missing response value leaves the request in state with a warning and a null observation. A conflicting response or an unconfirmed attempt to preserve an omitted setting fails the update. Verify the panel before retrying.
 ---
 
 # tcpshield_bedrock_tunnel (Resource)
 
 A Bedrock tunnel: protected UDP ingress for Minecraft Bedrock Edition, forwarding to a backend set. Players connect to `allocated_cname`. Needs a plan with Geyser support (Premium or Enterprise) — on Pro the API answers `You cannot add any more bedrock tunnels.` **Not yet verified against the live API.**
+
+After creation, check `https_signaling_observed`. A missing or conflicting response produces a warning and keeps the tunnel and its CNAME. Refresh uses the value reported by the detail or list endpoint. If neither reports a value, only an earlier explicit request is retained. An update with an omitted setting reads it again before PATCH. If a previously known value disappears or the plan is stale, the provider stops before writing. After an explicit update, a missing response value leaves the request in state with a warning and a null observation. A conflicting response or an unconfirmed attempt to preserve an omitted setting fails the update. Verify the panel before retrying.
 
 ## Example Usage
 
@@ -18,10 +21,19 @@ resource "tcpshield_bedrock_tunnel" "bedrock" {
   name           = "bedrock"
   backend_set_id = tcpshield_backend_set.lobby.id
   location       = "FRA"
+
+  # For NetherNet, enable this panel option after the certificate is active.
+  # https_signaling = true
+  # depends_on      = [tcpshield_bedrock_certificate_validation.play]
 }
 
 output "bedrock_address" {
   value = tcpshield_bedrock_tunnel.bedrock.allocated_cname
+}
+
+# Null means that TCPShield did not report this panel setting.
+output "bedrock_https_observed" {
+  value = tcpshield_bedrock_tunnel.bedrock.https_signaling_observed
 }
 ```
 
@@ -37,13 +49,16 @@ output "bedrock_address" {
 
 ### Optional
 
+- `https_signaling` (Boolean) Request HTTPS signaling for [NetherNet](https://docs.tcpshield.com/premium-features/nethernet). Activate a matching certificate first. This panel setting is absent from OpenAPI and unverified with API keys. When omitted, creation uses the server default and updates preserve the freshly read value. A request can remain in state without confirmation. Check `https_signaling_observed` before relying on HTTPS.
 - `proxy_protocol` (Number) PROXY protocol mode sent to the backends, as the panel's numeric code (`0` = off).
 
 ### Read-Only
 
 - `allocated_cname` (String) Hostname players connect to.
 - `created_at` (String) Creation timestamp.
+- `https_signaling_observed` (Boolean) HTTPS signaling reported by the tunnel detail or network tunnel list. Null when neither endpoint reports it. If this differs from the request or is null, check the panel.
 - `id` (Number) Numeric tunnel id.
+- `updated_at` (String) Last update timestamp, when returned by TCPShield.
 
 ## Import
 

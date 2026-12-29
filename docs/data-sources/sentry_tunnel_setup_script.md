@@ -3,12 +3,12 @@
 page_title: "tcpshield_sentry_tunnel_setup_script Data Source - tcpshield"
 subcategory: ""
 description: |-
-  The shell script that installs a Sentry tunnel's WireGuard endpoint on the origin — e.g. for cloud-init user_data. It embeds the endpoint's private key, so it is marked sensitive.
+  The shell script that installs a Sentry tunnel's endpoint on the origin — e.g. for cloud-init user_data. It can contain private material. The script is marked sensitive and stored in state.
 ---
 
 # tcpshield_sentry_tunnel_setup_script (Data Source)
 
-The shell script that installs a Sentry tunnel's WireGuard endpoint on the origin — e.g. for cloud-init `user_data`. It embeds the endpoint's private key, so it is marked sensitive.
+The shell script that installs a Sentry tunnel's endpoint on the origin — e.g. for cloud-init `user_data`. It can contain private material. The script is marked sensitive and stored in state.
 
 ## Example Usage
 

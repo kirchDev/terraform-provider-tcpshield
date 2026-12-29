@@ -1,7 +1,9 @@
 package provider
 
 import (
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 )
 
 // Data sources reuse the resource models, so their attribute maps mirror the
@@ -20,6 +22,10 @@ func dsInt(desc string) schema.Int64Attribute {
 	return schema.Int64Attribute{MarkdownDescription: desc, Computed: true}
 }
 
+func dsNumber(desc string) schema.NumberAttribute {
+	return schema.NumberAttribute{MarkdownDescription: desc, Computed: true}
+}
+
 func dsBool(desc string) schema.BoolAttribute {
 	return schema.BoolAttribute{MarkdownDescription: desc, Computed: true}
 }
@@ -30,6 +36,12 @@ func dsStrList(desc string) schema.ListAttribute {
 
 func dsRequiredInt(desc string) schema.Int64Attribute {
 	return schema.Int64Attribute{MarkdownDescription: desc, Required: true}
+}
+
+func dsPositiveID(desc string) schema.Int64Attribute {
+	a := dsRequiredInt(desc)
+	a.Validators = []validator.Int64{int64validator.AtLeast(1)}
+	return a
 }
 
 // dsList wraps an entity's attribute map as a computed list of objects.

@@ -2,7 +2,7 @@
 
 # 🛡️ terraform-provider-tcpshield
 
-**Manage TCPShield as code — networks, domains, backend sets, firewalls, Bedrock and Sentry tunnels, reconciled by OpenTofu**
+**Manage TCPShield networks, domains, backend sets, firewalls, Bedrock certificates and tunnels with OpenTofu or Terraform**
 
 [![Release](https://img.shields.io/github/v/release/kirchDev/terraform-provider-tcpshield?style=flat-square&label=release&color=1E88E5)](https://github.com/kirchDev/terraform-provider-tcpshield/releases/latest)
 [![OpenTofu Registry](https://img.shields.io/badge/opentofu-kirchdev%2Ftcpshield-FFDA18?style=flat-square&logo=opentofu&logoColor=black)](https://search.opentofu.org/provider/kirchdev/tcpshield/latest)
@@ -22,26 +22,29 @@ resource "tcpshield_domain" "play" {
 }
 ```
 
-Your DDoS protection declared in HCL and reconciled by OpenTofu — not clicked together in the TCPShield panel. Covers the complete [TCPShield REST API](https://swagger.tcpshield.com/).
+Declare DDoS protection in HCL. The [coverage guide](API_COVERAGE.md) maps the provider to the [TCPShield REST API](https://swagger.tcpshield.com/) and documents its limits.
 
 > [!IMPORTANT]
-> **Pre-1.0.** Most of the provider is verified against the live API; some parts could not be, because the test account's plan does not include them. They are built from the official spec and covered by mock tests only — see [Test status](#-test-status). Pin an exact version.
+> **Pre-1.0.** Check [test status](#-test-status) before using features that require a higher plan. Pin a release that includes the resources you need. The October 2026 certificate endpoints were added after provider 0.1.2.
+
+> [!WARNING]
+> **Breaking change for network outputs after 0.1.2.** `webhook_url` is now sensitive on the network resource and both network data sources. Mark any root output containing the URL with `sensitive = true` or omit it. The old constraint `~> 0.1` also allows 0.2.0. Review the [upgrade steps](API_COVERAGE.md#upgrading-from-012) before changing versions.
 
 ## 📦 Install & run
+
+This network and backend example stays on the 0.1.x release line. For Bedrock certificates and the other additions, select a published release that includes them and pin its minor line. The empty provider block reads the API key from `TCPSHIELD_API_KEY`.
 
 ```hcl
 terraform {
   required_providers {
     tcpshield = {
       source  = "kirchdev/tcpshield"
-      version = "~> 0.1"
+      version = "~> 0.1.2"
     }
   }
 }
 
-provider "tcpshield" {
-  api_key = var.tcpshield_api_key # or set TCPSHIELD_API_KEY
-}
+provider "tcpshield" {}
 
 resource "tcpshield_network" "main" {
   name      = "play.example.com"
@@ -62,22 +65,26 @@ tofu plan
 
 ## ✨ Features
 
-- **🛡️ Complete API** — every endpoint of the official spec is a resource or a data source, or deliberately left out (see below).
+- **🛡️ API coverage** — 12 resources and 31 data sources cover 61 API operations. Four account credential operations are excluded.
+- **🔐 Bedrock HTTPS** — request a managed certificate or upload your own, then enable NetherNet signaling on your tunnel.
 - **🔍 Verified against the live API** — the spec is loose about shapes; the provider follows what the API actually does (PATCHes that behave like PUTs, reads without ids, zero values silently ignored) and guards those traps with plan-time validation.
-- **🧭 Import everything** — `tofu import` with `<network_id>/<id>` (or `<tunnel_id>/<id>`), every resource round-trips.
-- **🎯 Only real changes** — Optional + Computed settings keep their live value when left out of the configuration.
+- **🧭 Import** — every resource supports import. See each resource's documentation for its id format.
+- **🎯 Optional settings** — Omitted settings generally retain their live values. If `https_signaling` has never been configured or reported, the provider warns and omits it from the tunnel PATCH. TCPShield may then reset the panel setting. Configure the desired value explicitly to protect it.
 - **🚀 OpenTofu & Terraform** — published as `kirchdev/tcpshield` on both registries.
 
 ## 🗺️ Coverage
+
+See [operation and field coverage](API_COVERAGE.md) for all paths, changes since 0.1.2 and migration guidance.
 
 <details>
 <summary>Resources & data sources</summary>
 
 - **Networks** — `tcpshield_network`; data sources `tcpshield_network(s)`, `tcpshield_analytics` (needs analytics on the account).
 - **Backends & domains** — `tcpshield_backend_set`, `tcpshield_domain`; data sources `tcpshield_backend_set(s)`, `tcpshield_domain(s)`, `tcpshield_domain_preverify`, `tcpshield_domain_verification`.
-- **Firewalls** — `tcpshield_firewall_rule` (CIDR), `tcpshield_asn_firewall_rule`, `tcpshield_country_firewall_rule`; each with a list data source.
+- **Firewalls** — `tcpshield_firewall_rule` (CIDR), `tcpshield_asn_firewall_rule`, `tcpshield_country_firewall_rule`. Each has a single-entry and a list data source.
 - **Bedrock tunnels** — `tcpshield_bedrock_tunnel`; data sources `tcpshield_bedrock_tunnel(s)`, `tcpshield_bedrock_tunnel_locations`.
-- **Sentry tunnels** — `tcpshield_sentry_tunnel`, `tcpshield_sentry_tunnel_firewall_rule`; data sources `tcpshield_sentry_tunnel(s)`, `…_locations`, `…_bind_port`, `…_filters`, `…_firewall_rules`, `…_setup_script`, `…_analytics`.
+- **Bedrock certificates** — `tcpshield_bedrock_certificate` and `tcpshield_bedrock_certificate_validation`. Data sources include `tcpshield_bedrock_certificate`, `tcpshield_bedrock_certificates` and `tcpshield_bedrock_certificate_suggestions`.
+- **Sentry tunnels** — `tcpshield_sentry_tunnel`, `tcpshield_sentry_tunnel_firewall_rule`; data sources `tcpshield_sentry_tunnel(s)`, `…_locations`, `…_bind_port`, `…_filters`, `…_firewall_rule`, `…_firewall_rules`, `…_setup_script`, `…_analytics`.
 - **Account** — `tcpshield_user_profile` (name, phone); data source `tcpshield_user`.
 
 </details>
@@ -91,24 +98,29 @@ tofu plan
 
 </details>
 
+### Bedrock certificates
+
+A [managed certificate](docs/resources/bedrock_certificate.md) exposes the ACME delegation record immediately. Create its CNAME at your DNS provider, then run the [optional validation wait](docs/resources/bedrock_certificate_validation.md). Keep that record for renewal. After issuance, set `https_signaling = true` on the [tunnel](docs/resources/bedrock_tunnel.md). This opt-in switch follows the [NetherNet guide](https://docs.tcpshield.com/premium-features/nethernet) and public panel behavior. It is absent from the published API schema and unverified with API keys. Check `https_signaling_observed` for confirmation. If it is false or null, verify the tunnel in the panel.
+
+For an [uploaded certificate](examples/bedrock-certificate-upload/main.tf), use OpenTofu or Terraform 1.11+ and ephemeral inputs. The provider accepts certificate, private key and chain as write-only arguments. Older clients can still use managed certificates. See [import and rotation](API_COVERAGE.md#import-and-rotation) before importing or replacing an upload.
+
+> [!IMPORTANT]
+> A name can be covered only once per network. Replacing a certificate for the same names requires deleting it first. If the upload fails, HTTP fallback can continue until a valid replacement is active. Keep a secure backup and the ephemeral PEM inputs available for both plan and apply. Use `upload_version` to request rotation explicitly.
+
 ## 🧪 Test status
 
-Every resource and data source runs through acceptance tests against an in-memory mock of the API in CI. On top of that, the live suite runs against the real TCPShield API (Pro plan, 2026-10):
+All resources and data sources run against a local HTTP mock. The live results below are from earlier checks on a Pro account in October 2026. Newly added fields have mock coverage only.
 
-| Area | Live-verified | Notes |
-| :-- | :-: | :-- |
-| `tcpshield_network` (every setting), `tcpshield_backend_set`, `tcpshield_domain` | ✅ | create → update → import → destroy |
-| `tcpshield_firewall_rule`, `tcpshield_asn_firewall_rule`, `tcpshield_country_firewall_rule` | ✅ | incl. whitelist flip (replacement) |
-| `tcpshield_user_profile` | ✅ | rename and restore |
-| All network, domain, backend set and firewall data sources, `tcpshield_domain_preverify`, `tcpshield_domain_verification`, `tcpshield_user` | ✅ | |
-| `tcpshield_sentry_tunnels`, `…_locations`, `…_bind_port`, `…_filters`, `tcpshield_bedrock_tunnel_locations` | ✅ | read only |
-| `tcpshield_network.webhook_url` | ⚠️ | only the rejection of a non-Discord/Slack URL is verified |
-| `tcpshield_network.verification_server` | ⚠️ | Enterprise only; only the refusal on Pro is verified |
-| `tcpshield_bedrock_tunnel`, data sources `tcpshield_bedrock_tunnel(s)` | ❌ **untested** | needs Geyser support (Premium or Enterprise) |
-| `tcpshield_analytics` | ❌ **untested** | needs advanced analytics (Premium or Enterprise); only the 403 on Pro is verified |
-| `tcpshield_sentry_tunnel`, `tcpshield_sentry_tunnel_firewall_rule`, data sources `tcpshield_sentry_tunnel`, `…_setup_script`, `…_analytics`, `…_firewall_rules` | ❌ **untested** | creating a tunnel failed server-side on the test account (`Allocating not used IP address failed.`) |
-
-The untested parts follow the [OpenAPI spec](https://swagger.tcpshield.com/) and the behaviour of the verified endpoints. Reports from accounts that can use them are very welcome.
+| Area | Live coverage | Notes |
+| --- | --- | --- |
+| Networks, backend sets, domains and all three network firewall resources | Verified | Create, update or replacement, import and destroy. Webhooks and verification servers have separate limits below. |
+| User profile | Verified | Rename and restore. The test leaves the phone number alone. |
+| Network, domain and backend set reads, firewall lists, both domain checks and user summary | Verified | The new individual network firewall lookups and `notifications` are mock-only. |
+| Sentry tunnel list, locations, bind port, filters and Bedrock tunnel locations | Verified | Historical read-only checks. New membership and filter details are mock-only. |
+| `tcpshield_network.webhook_url` and `verification_server` | Partial | Rejection of an unsupported webhook URL and rejection of the Enterprise feature on Pro. |
+| Bedrock tunnels, HTTPS signaling, certificates, validation and certificate data sources | Mock only | The API lists Pro or above for certificate creation. The guide requires Premium or above for Bedrock support. |
+| Network analytics | Mock only | Only the 403 response on Pro was verified live. |
+| Sentry tunnel and firewall rule lifecycles, detail reads, setup script, analytics and rule lists | Mock only | The test account could not allocate a tunnel. See [Sentry migration](API_COVERAGE.md#sentry-migration). |
 
 ## 📚 Documentation
 

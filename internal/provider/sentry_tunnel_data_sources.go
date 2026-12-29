@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"net/http"
 	"sort"
 	"strconv"
@@ -12,6 +13,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/kirchDev/terraform-provider-tcpshield/internal/client"
 )
 
 func tunnelAddressDSAttr() schema.ListNestedAttribute {
@@ -23,53 +26,56 @@ func tunnelAddressDSAttr() schema.ListNestedAttribute {
 	})
 }
 
+func tunnelUserDSAttr() schema.ListNestedAttribute {
+	return dsList("Users and permission ids associated with the tunnel.", map[string]schema.Attribute{
+		"tunnel_id":     dsInt("Associated tunnel id."),
+		"user_id":       dsInt("User id."),
+		"permission_id": dsInt("Permission id."),
+		"verified":      dsBool("Verification status, or null when unavailable."),
+	})
+}
+
 func sentryTunnelDSAttrs() map[string]schema.Attribute {
 	return map[string]schema.Attribute{
 		"id":                         dsInt("Numeric tunnel id."),
 		"name":                       dsStr("Tunnel name."),
-		"endpoint_peer":              dsStr("Public address of the origin's WireGuard peer."),
+		"endpoint_peer":              dsStr("Public address of the origin's tunnel endpoint."),
 		"bind_port":                  dsInt("Port the tunnel binds on TCPShield's side."),
 		"location":                   dsStr("Location key."),
-		"endpoint_public_key":        dsStr("WireGuard public key of the origin's endpoint."),
-		"endpoint_private_key":       dsSensitiveStr("WireGuard private key generated for the origin's endpoint."),
+		"endpoint_public_key":        dsStr("Public key of the origin's endpoint."),
+		"endpoint_private_key":       dsSensitiveStr("Private key generated for the origin's endpoint."),
 		"tunnel_addresses":           tunnelAddressDSAttr(),
-		"current_bandwidth_usage":    dsInt("Current bandwidth usage in bytes."),
-		"month_bandwidth_usage":      dsInt("Bandwidth used this month in bytes."),
-		"cumulative_bandwidth_usage": dsInt("Total bandwidth used in bytes."),
-		"ingress":                    dsInt("Ingress in bytes."),
-		"egress":                     dsInt("Egress in bytes."),
+		"tunnel_users":               tunnelUserDSAttr(),
+		"current_bandwidth_usage":    dsNumber("Current bandwidth usage in bytes."),
+		"month_bandwidth_usage":      dsNumber("Bandwidth used this month in bytes."),
+		"cumulative_bandwidth_usage": dsNumber("Total bandwidth used in bytes."),
+		"ingress":                    dsNumber("Ingress in bytes."),
+		"egress":                     dsNumber("Egress in bytes."),
 		"created_at":                 dsStr("Creation timestamp."),
+		"updated_at":                 dsStr("Last update timestamp, when available."),
 	}
 }
 
+// Keep changing usage counters on data sources. TCPShield uses the full
+// unsigned 64-bit range, which is representable by Terraform's number type.
 type sentryTunnelDSModel struct {
-	ID                       types.Int64  `tfsdk:"id"`
-	Name                     types.String `tfsdk:"name"`
-	EndpointPeer             types.String `tfsdk:"endpoint_peer"`
-	BindPort                 types.Int64  `tfsdk:"bind_port"`
-	Location                 types.String `tfsdk:"location"`
-	EndpointPublicKey        types.String `tfsdk:"endpoint_public_key"`
-	EndpointPrivateKey       types.String `tfsdk:"endpoint_private_key"`
-	TunnelAddresses          types.List   `tfsdk:"tunnel_addresses"`
-	CurrentBandwidthUsage    types.Int64  `tfsdk:"current_bandwidth_usage"`
-	MonthBandwidthUsage      types.Int64  `tfsdk:"month_bandwidth_usage"`
-	CumulativeBandwidthUsage types.Int64  `tfsdk:"cumulative_bandwidth_usage"`
-	Ingress                  types.Int64  `tfsdk:"ingress"`
-	Egress                   types.Int64  `tfsdk:"egress"`
-	CreatedAt                types.String `tfsdk:"created_at"`
+	sentryTunnelModel
+	CurrentBandwidthUsage    types.Number `tfsdk:"current_bandwidth_usage"`
+	MonthBandwidthUsage      types.Number `tfsdk:"month_bandwidth_usage"`
+	CumulativeBandwidthUsage types.Number `tfsdk:"cumulative_bandwidth_usage"`
+	Ingress                  types.Number `tfsdk:"ingress"`
+	Egress                   types.Number `tfsdk:"egress"`
 }
 
+func counter(n uint64) types.Number { return types.NumberValue(new(big.Float).SetUint64(n)) }
+
 func (m *sentryTunnelDSModel) fill(t apiSentryTunnel, diags *diagsT) {
-	var base sentryTunnelModel
-	base.fill(t, diags)
-	m.ID, m.Name, m.EndpointPeer, m.BindPort = base.ID, base.Name, base.EndpointPeer, base.BindPort
-	m.Location, m.EndpointPublicKey, m.EndpointPrivateKey = base.Location, base.EndpointPublicKey, base.EndpointPrivateKey
-	m.TunnelAddresses, m.CreatedAt = base.TunnelAddresses, base.CreatedAt
-	m.CurrentBandwidthUsage = types.Int64Value(t.CurrentBandwidthUsage)
-	m.MonthBandwidthUsage = types.Int64Value(t.MonthBandwidthUsage)
-	m.CumulativeBandwidthUsage = types.Int64Value(t.CumulativeBandwidthUsage)
-	m.Ingress = types.Int64Value(t.Ingress)
-	m.Egress = types.Int64Value(t.Egress)
+	m.sentryTunnelModel.fill(t, diags)
+	m.CurrentBandwidthUsage = counter(t.CurrentBandwidthUsage)
+	m.MonthBandwidthUsage = counter(t.MonthBandwidthUsage)
+	m.CumulativeBandwidthUsage = counter(t.CumulativeBandwidthUsage)
+	m.Ingress = counter(t.Ingress)
+	m.Egress = counter(t.Egress)
 }
 
 // NewSentryTunnelDataSource reads one Sentry tunnel, usage counters included.
@@ -263,8 +269,8 @@ func (d *sentryTunnelSetupScriptDataSource) Metadata(_ context.Context, req data
 
 func (d *sentryTunnelSetupScriptDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "The shell script that installs a Sentry tunnel's WireGuard endpoint on the origin — e.g. for cloud-init `user_data`. " +
-			"It embeds the endpoint's private key, so it is marked sensitive.",
+		MarkdownDescription: "The shell script that installs a Sentry tunnel's endpoint on the origin — e.g. for cloud-init `user_data`. " +
+			"It can contain private material. The script is marked sensitive and stored in state.",
 		Attributes: map[string]schema.Attribute{
 			"tunnel_id": dsRequiredInt("Sentry tunnel id."),
 			"script":    dsSensitiveStr("The setup script."),
@@ -318,8 +324,39 @@ func NewSentryTunnelAnalyticsDataSource() datasource.DataSource {
 type sentryTunnelAnalyticsDataSource struct{ dataSourceBase }
 
 type sentryTunnelAnalyticsModel struct {
-	TunnelID types.Int64  `tfsdk:"tunnel_id"`
-	JSON     types.String `tfsdk:"json"`
+	TunnelID types.Int64        `tfsdk:"tunnel_id"`
+	JSON     types.String       `tfsdk:"json"`
+	Ingress  []sentryPointModel `tfsdk:"ingress"`
+	Egress   []sentryPointModel `tfsdk:"egress"`
+	Max      types.Number       `tfsdk:"max"`
+}
+
+type sentryPointModel struct {
+	Time  types.String `tfsdk:"time"`
+	Value types.Number `tfsdk:"value"`
+}
+
+type apiSentryPoint struct {
+	Time  *string     `json:"time"`
+	Value json.Number `json:"value"`
+}
+
+func sentryPoints(in []apiSentryPoint) []sentryPointModel {
+	if in == nil {
+		return nil
+	}
+	out := make([]sentryPointModel, len(in))
+	for i, p := range in {
+		out[i] = sentryPointModel{Time: types.StringPointerValue(p.Time), Value: metricNumber(p.Value)}
+	}
+	return out
+}
+
+func sentryPointList(desc string) schema.ListNestedAttribute {
+	return dsList(desc, map[string]schema.Attribute{
+		"time":  dsStr("Timestamp of the sample."),
+		"value": dsNumber("Recorded bandwidth value."),
+	})
 }
 
 func (d *sentryTunnelAnalyticsDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -331,7 +368,10 @@ func (d *sentryTunnelAnalyticsDataSource) Schema(_ context.Context, _ datasource
 		MarkdownDescription: "Reads a Sentry tunnel's ingress/egress time series.",
 		Attributes: map[string]schema.Attribute{
 			"tunnel_id": dsRequiredInt("Sentry tunnel id."),
-			"json":      dsStr("`{ingress: [{value, time}], egress: [...], max}` as normalised JSON — use `jsondecode()`."),
+			"json":      dsStr("Complete analytics response as normalised JSON."),
+			"ingress":   sentryPointList("Inbound bandwidth samples, when available."),
+			"egress":    sentryPointList("Outbound bandwidth samples, when available."),
+			"max":       dsNumber("Maximum recorded value, when available."),
 		},
 	}
 }
@@ -347,8 +387,23 @@ func (d *sentryTunnelAnalyticsDataSource) Read(ctx context.Context, req datasour
 		resp.Diagnostics.AddError("Error reading Sentry tunnel analytics", err.Error())
 		return
 	}
-	cfg.JSON = jsonValue(raw)
+	cfg.fill(raw)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &cfg)...)
+}
+
+func (m *sentryTunnelAnalyticsModel) fill(raw json.RawMessage) {
+	m.JSON = jsonValue(raw)
+	m.Ingress, m.Egress, m.Max = nil, nil, types.NumberNull()
+	var result struct {
+		Ingress []apiSentryPoint `json:"ingress"`
+		Egress  []apiSentryPoint `json:"egress"`
+		Max     json.Number      `json:"max"`
+	}
+	if client.DecodeOne(raw, &result) == nil {
+		m.Ingress = sentryPoints(result.Ingress)
+		m.Egress = sentryPoints(result.Egress)
+		m.Max = metricNumber(result.Max)
+	}
 }
 
 // NewSentryTunnelFiltersDataSource lists the protocol filters a Sentry tunnel
@@ -359,14 +414,22 @@ func NewSentryTunnelFiltersDataSource() datasource.DataSource {
 
 type sentryTunnelFiltersDataSource struct{ dataSourceBase }
 
-type sentryFilterModel struct {
-	ID           types.Int64  `tfsdk:"id"`
-	InternalName types.String `tfsdk:"internal_name"`
-	HumanName    types.String `tfsdk:"human_name"`
+func sentryRuleDSAttrs() map[string]schema.Attribute {
+	return map[string]schema.Attribute{
+		"id":            dsInt("Numeric rule id."),
+		"start_port":    dsInt("First port of the range, when present."),
+		"end_port":      dsInt("Last port of the range, when present."),
+		"filter_id":     dsInt("Protocol filter id, when present."),
+		"is_active":     dsBool("Whether the rule is active, when present."),
+		"internal_name": dsStr("Internal name of the filter."),
+		"human_name":    dsStr("Display name of the filter."),
+		"created_at":    dsStr("Creation timestamp."),
+		"updated_at":    dsStr("Last update timestamp, when available."),
+	}
 }
 
 type sentryTunnelFiltersModel struct {
-	Filters []sentryFilterModel `tfsdk:"filters"`
+	Filters []sentryFirewallRuleDetails `tfsdk:"filters"`
 }
 
 func (d *sentryTunnelFiltersDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -377,11 +440,9 @@ func (d *sentryTunnelFiltersDataSource) Schema(_ context.Context, _ datasource.S
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Lists the protocol filters available to Sentry tunnel firewall rules (Minecraft Java, FiveM, TCP Generic, …).",
 		Attributes: map[string]schema.Attribute{
-			"filters": dsList("The filters.", map[string]schema.Attribute{
-				"id":            dsInt("Filter id, for `tcpshield_sentry_tunnel_firewall_rule.filter_id`."),
-				"internal_name": dsStr("Machine name, e.g. `mc`."),
-				"human_name":    dsStr("Display name, e.g. `Minecraft Java`."),
-			}),
+			"filters": dsList("The filters. The API can omit rule-specific fields in this catalog.", with(sentryRuleDSAttrs(), map[string]schema.Attribute{
+				"id": dsInt("Filter id, for `tcpshield_sentry_tunnel_firewall_rule.filter_id`."),
+			})),
 		},
 	}
 }
@@ -392,15 +453,46 @@ func (d *sentryTunnelFiltersDataSource) Read(ctx context.Context, _ datasource.R
 		resp.Diagnostics.AddError("Error listing Sentry tunnel filters", err.Error())
 		return
 	}
-	out := sentryTunnelFiltersModel{Filters: make([]sentryFilterModel, len(list))}
+	out := sentryTunnelFiltersModel{Filters: make([]sentryFirewallRuleDetails, len(list))}
 	for i, f := range list {
-		out.Filters[i] = sentryFilterModel{
-			ID:           types.Int64Value(f.ID),
-			InternalName: types.StringValue(f.InternalName),
-			HumanName:    types.StringValue(f.HumanName),
-		}
+		out.Filters[i].fill(f)
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &out)...)
+}
+
+// NewSentryTunnelFirewallRuleDataSource reads an individual rule by its global id.
+func NewSentryTunnelFirewallRuleDataSource() datasource.DataSource {
+	return &sentryTunnelFirewallRuleDataSource{}
+}
+
+type sentryTunnelFirewallRuleDataSource struct{ dataSourceBase }
+
+func (d *sentryTunnelFirewallRuleDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_sentry_tunnel_firewall_rule"
+}
+
+func (d *sentryTunnelFirewallRuleDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		MarkdownDescription: "Reads one Sentry tunnel firewall rule by rule id. The individual endpoint does not return the parent tunnel id.",
+		Attributes: with(sentryRuleDSAttrs(), map[string]schema.Attribute{
+			"id": dsPositiveID("Firewall rule id. This differs from the protocol filter id."),
+		}),
+	}
+}
+
+func (d *sentryTunnelFirewallRuleDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	var cfg sentryFirewallRuleDetails
+	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	f, err := readSentryFirewallRule(ctx, d.client, cfg.ID.ValueInt64())
+	if err != nil {
+		resp.Diagnostics.AddError("Error reading Sentry tunnel firewall rule", err.Error())
+		return
+	}
+	cfg.fill(f)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &cfg)...)
 }
 
 // NewSentryTunnelFirewallRulesDataSource lists the firewall rules of a tunnel.
@@ -424,17 +516,9 @@ func (d *sentryTunnelFirewallRulesDataSource) Schema(_ context.Context, _ dataso
 		MarkdownDescription: "Lists the firewall rules of a Sentry tunnel.",
 		Attributes: map[string]schema.Attribute{
 			"tunnel_id": dsRequiredInt("Sentry tunnel id."),
-			"rules": dsList("The rules.", map[string]schema.Attribute{
-				"tunnel_id":     dsInt("Sentry tunnel id."),
-				"id":            dsInt("Numeric rule id."),
-				"start_port":    dsInt("First port of the range."),
-				"end_port":      dsInt("Last port of the range."),
-				"filter_id":     dsInt("Protocol filter id."),
-				"is_active":     dsBool("Whether the rule is active."),
-				"internal_name": dsStr("Internal name of the rule's filter."),
-				"human_name":    dsStr("Display name of the rule's filter."),
-				"created_at":    dsStr("Creation timestamp."),
-			}),
+			"rules": dsList("The rules.", with(sentryRuleDSAttrs(), map[string]schema.Attribute{
+				"tunnel_id": dsInt("Sentry tunnel id."),
+			})),
 		},
 	}
 }
