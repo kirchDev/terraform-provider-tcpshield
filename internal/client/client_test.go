@@ -13,11 +13,13 @@ import (
 func TestCreatedID(t *testing.T) {
 	cases := map[string]int64{
 		`{"data":{"id":216198},"message":"Backend set registered successfully.","status":0}`: 216198,
-		`{"id":7}`:            7,
-		`[{"id":8}]`:          8,
-		`{"data":[{"id":9}]}`: 9,
-		`"10"`:                10,
-		`11`:                  11,
+		`{"id":7}`:                         7,
+		`[{"id":8}]`:                       8,
+		`{"data":[{"id":9}]}`:              9,
+		`"10"`:                             10,
+		`11`:                               11,
+		`{"data":{"id":9007199254740993}}`: 9007199254740993,
+		`9223372036854775807`:              9223372036854775807,
 	}
 	for in, want := range cases {
 		got, ok := CreatedID(json.RawMessage(in))
@@ -25,7 +27,7 @@ func TestCreatedID(t *testing.T) {
 			t.Errorf("CreatedID(%s) = %d, %v; want %d", in, got, ok, want)
 		}
 	}
-	for _, in := range []string{``, `{"status":0}`, `[]`, `[{"id":1},{"id":2}]`, `{"id":0}`} {
+	for _, in := range []string{``, `{"status":0}`, `[]`, `[{"id":1},{"id":2}]`, `{"id":0}`, `9223372036854775808`, `1.5`, `1 2`} {
 		if got, ok := CreatedID(json.RawMessage(in)); ok {
 			t.Errorf("CreatedID(%s) = %d, want no id", in, got)
 		}

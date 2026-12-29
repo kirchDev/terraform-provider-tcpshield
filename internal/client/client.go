@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -120,11 +119,13 @@ func DecodeOne(raw json.RawMessage, out any) error {
 // response carries no id at all — the caller then has to look the entity up.
 func CreatedID(raw json.RawMessage) (int64, bool) {
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
+	if !json.Valid(trimmed) {
 		return 0, false
 	}
 	var v any
-	if err := json.Unmarshal(trimmed, &v); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+	if err := decoder.Decode(&v); err != nil {
 		return 0, false
 	}
 	return findID(v)
@@ -132,9 +133,10 @@ func CreatedID(raw json.RawMessage) (int64, bool) {
 
 func findID(v any) (int64, bool) {
 	switch t := v.(type) {
-	case float64:
-		if t > 0 && t == math.Trunc(t) {
-			return int64(t), true
+	case json.Number:
+		n, err := t.Int64()
+		if err == nil && n > 0 {
+			return n, true
 		}
 	case string:
 		if n, err := strconv.ParseInt(t, 10, 64); err == nil && n > 0 {
