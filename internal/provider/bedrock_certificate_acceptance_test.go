@@ -184,6 +184,50 @@ resource "tcpshield_bedrock_certificate" "test" {
 	}
 }
 
+func TestAccMockBedrockCertificateValidation(t *testing.T) {
+	m := newMockTCPShield(t)
+	m.omitCertificateData = true
+	const addr = "tcpshield_bedrock_certificate_validation.test"
+	const cert = `
+resource "tcpshield_bedrock_certificate" "test" {
+  network_id = 42
+  type       = "managed"
+  hostname   = "example.com"
+}
+`
+	const wait = `
+resource "tcpshield_bedrock_certificate_validation" "test" {
+  network_id     = 42
+  certificate_id = tcpshield_bedrock_certificate.test.id
+}
+data "tcpshield_bedrock_certificate" "validated" {
+  network_id = 42
+  id         = tcpshield_bedrock_certificate_validation.test.id
+}
+`
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{Config: cert + wait, Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttrPair(addr, "id", certificateAddress, "id"),
+				resource.TestCheckResourceAttr(addr, "timeout_seconds", "600"),
+				resource.TestCheckResourceAttr("data.tcpshield_bedrock_certificate.validated", "status", "active"),
+				resource.TestCheckResourceAttr("data.tcpshield_bedrock_certificate.validated", "issuer", "Mock CA"),
+			)},
+			liveImport(addr, []string{"network_id"}),
+			{Config: cert + strings.Replace(wait, "network_id     = 42", "network_id     = 42\n  timeout_seconds = 20", 1),
+				Check: resource.TestCheckResourceAttr(addr, "timeout_seconds", "20")},
+			{Config: cert, Check: resource.TestCheckResourceAttr(certificateAddress, "status", "active")},
+			{Config: cert + wait, Check: resource.TestCheckResourceAttr(addr, "id", "1001")},
+		},
+	})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if countRequest(m.requests, "POST /networks/42/bedrockCertificates/1001/check") != 1 || countRequest(m.requests, "DELETE /networks/42/bedrockCertificates/1001") != 1 {
+		t.Errorf("wrong number of checks or deletes: %v", m.requests)
+	}
+}
+
 // Test certificates live only in memory and in the test CLI's ephemeral inputs.
 func testCertificate(t *testing.T, name string) (string, string) {
 	t.Helper()

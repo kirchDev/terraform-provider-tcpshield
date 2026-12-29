@@ -6,6 +6,7 @@ resource "tcpshield_bedrock_tunnel" "bedrock" {
 
   # For NetherNet, enable this panel option after the certificate is active.
   # https_signaling = true
+  # depends_on      = [tcpshield_bedrock_certificate_validation.play]
 }
 
 output "bedrock_address" {

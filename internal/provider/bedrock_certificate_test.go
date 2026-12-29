@@ -1,8 +1,10 @@
 package provider
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -288,6 +290,75 @@ func TestCertificateCreateRedactionAndReadBack(t *testing.T) {
 	}
 }
 
+func TestWaitForCertificate(t *testing.T) {
+	for _, tt := range []struct {
+		name, kind string
+		statuses   []string
+		postCode   int
+		wantErr    string
+	}{
+		{"already active", "managed", []string{"active"}, 0, ""},
+		{"upload", "uploaded", []string{"active"}, 0, "only managed"},
+		{"pending", "managed", []string{"pending_dns", "issuing", "active"}, 200, ""},
+		{"already issuing", "managed", []string{"issuing", "active"}, 0, ""},
+		{"checked recently", "managed", []string{"pending_dns", "pending_dns", "active"}, 429, ""},
+		{"issuance failed", "managed", []string{"pending_dns", "failed"}, 200, "failed"},
+		{"retry failure", "managed", []string{"failed", "issuing", "active"}, 200, ""},
+		{"worker offline", "managed", []string{"pending_dns"}, 503, "503"},
+		{"permission denied", "managed", []string{"pending_dns"}, 403, "403"},
+		{"unknown status", "managed", []string{"new_status"}, 0, "unrecognized"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var gets, posts atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /networks/42/bedrockCertificates/1":
+					n := int(gets.Add(1)) - 1
+					if n >= len(tt.statuses) {
+						t.Error("too many reads")
+						w.WriteHeader(404)
+						return
+					}
+					writeJSON(w, 200, map[string]any{"type": tt.kind, "status": tt.statuses[n], "id": 1})
+				case "POST /networks/42/bedrockCertificates/1/check":
+					if posts.Add(1) > 1 || tt.postCode == 0 || r.ContentLength > 0 {
+						t.Error("unexpected or repeated check")
+						w.WriteHeader(400)
+						return
+					}
+					writeJSON(w, tt.postCode, map[string]any{"status": 0, "data": map[string]any{"id": 1}})
+				default:
+					t.Error("unexpected request")
+					w.WriteHeader(404)
+				}
+			}))
+			defer srv.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			err := waitForCertificate(ctx, client.New(srv.URL, "test", "test"), 42, 1, time.Millisecond)
+			if (tt.wantErr == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tt.wantErr)) {
+				t.Errorf("expected %q, got %v", tt.wantErr, err)
+			}
+			if int(gets.Load()) != len(tt.statuses) || (posts.Load() == 1) != (tt.postCode != 0) {
+				t.Error("unexpected number of reads/checks")
+			}
+		})
+	}
+}
+
+func TestCertificateWaitCancellation(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"id": 1, "type": "managed", "status": "issuing"})
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	err := waitForCertificate(ctx, client.New(srv.URL, "test", "test"), 42, 1, time.Hour)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("expected timeout, got %v", err)
+	}
+}
+
 func TestCertificateReadRejectsUnexpectedIdentity(t *testing.T) {
 	for _, reply := range []string{`{"type":"managed","status":"active","id":9}`, `{"id":1}`, `null`, `{}`} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, reply) }))
@@ -312,9 +383,14 @@ func TestCertificatePayloadIsLimitedToItsMode(t *testing.T) {
 func TestCertificateImportRejectsMalformedIDs(t *testing.T) {
 	for _, id := range []string{"", "42", "42/", "42/-1", "0/2", "x/2", "42/123/0", "42/123/bad", "42/123/7/9"} {
 		var resp resource.ImportStateResponse
-		importCertificateIDs(t.Context(), resource.ImportStateRequest{ID: id}, &resp)
+		importCertificateIDs(t.Context(), resource.ImportStateRequest{ID: id}, &resp, false)
 		if !resp.Diagnostics.HasError() {
 			t.Errorf("accepted invalid import id %q", id)
 		}
+	}
+	var resp resource.ImportStateResponse
+	importCertificateIDs(t.Context(), resource.ImportStateRequest{ID: "42/123/7"}, &resp, true)
+	if !resp.Diagnostics.HasError() {
+		t.Error("accepted a rotation counter on a validation wait")
 	}
 }

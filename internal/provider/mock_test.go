@@ -90,6 +90,9 @@ func (m *mockTCPShield) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasSuffix(p, "/bedrockCertificates") && r.Method == http.MethodPost:
 		m.createCertificate(w, r)
 		return
+	case strings.Contains(p, "/bedrockCertificates/") && strings.HasSuffix(p, "/check"):
+		m.checkCertificate(w, r)
+		return
 	case p == "/user/summary":
 		data := map[string]any{"id": 1, "email": "test@example.com", "balance": "0", "plan_id": 2, "plan_name": "Pro", "commit_level": nil, "notifications": []string{"example"}, "updated_at": "2026-10-12T00:00:00Z"}
 		for k, v := range m.profile {

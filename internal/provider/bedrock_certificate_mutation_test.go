@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -408,6 +409,50 @@ func TestCertificateDeleteConfirmation(t *testing.T) {
 				t.Errorf("unexpected outcome: DELETEs=%d GETs=%d, %v", deletes.Load(), reads.Load(), resp.Diagnostics)
 			}
 		})
+	}
+}
+
+func TestCertificateCheckReply(t *testing.T) {
+	for _, tt := range []struct {
+		reply string
+		ok    bool
+	}{
+		{`{"status":0,"message":"Check complete"}`, true},
+		{"", true},
+		{`{"status":1,"error":"server-echo"}`, false},
+		{`{"status":0,"data":{"id":13}}`, false},
+	} {
+		t.Run(tt.reply, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = fmt.Fprint(w, tt.reply)
+			}))
+			defer srv.Close()
+			_, err := checkCertificateDNS(t.Context(), client.New(srv.URL, "test", "test"), 42, 17)
+			if (err == nil) != tt.ok || (err != nil && strings.Contains(err.Error(), "server-echo")) {
+				t.Errorf("unexpected validation result: %v", err)
+			}
+		})
+	}
+}
+
+func TestCertificateCheckRateLimitHonorsDeadline(t *testing.T) {
+	var gets, posts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			posts.Add(1)
+			w.Header().Set("Retry-After", "90")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		gets.Add(1)
+		writeJSON(w, http.StatusOK, map[string]any{"id": 17, "type": "managed", "status": "pending_dns"})
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	err := waitForCertificate(ctx, client.New(srv.URL, "test", "test"), 42, 17, time.Millisecond)
+	if !errors.Is(err, context.DeadlineExceeded) || gets.Load() != 1 || posts.Load() != 1 {
+		t.Errorf("wanted one GET, one POST and a timeout, got %d, %d, %v", gets.Load(), posts.Load(), err)
 	}
 }
 

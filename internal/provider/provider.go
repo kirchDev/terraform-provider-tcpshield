@@ -97,6 +97,7 @@ func (p *TCPShieldProvider) Resources(_ context.Context) []func() resource.Resou
 		NewASNFirewallRuleResource,
 		NewBackendSetResource,
 		NewBedrockCertificateResource,
+		NewBedrockCertificateValidationResource,
 		NewBedrockTunnelResource,
 		NewCountryFirewallRuleResource,
 		NewDomainResource,

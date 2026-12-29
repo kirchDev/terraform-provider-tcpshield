@@ -5,6 +5,8 @@ import (
 	"encoding/pem"
 	"maps"
 	"net/http"
+	"path"
+	"strconv"
 	"strings"
 )
 
@@ -80,4 +82,27 @@ func (m *mockTCPShield) createCertificate(w http.ResponseWriter, r *http.Request
 		data["chain_warning"] = "Untrusted root"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": 0, "data": data})
+}
+
+func (m *mockTCPShield) checkCertificate(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(path.Base(path.Dir(r.URL.Path)), 10, 64)
+	it := m.items[id]
+	if err != nil || it == nil || it.collection != collectionKey(path.Dir(path.Dir(r.URL.Path))) {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	if r.Method != http.MethodPost || it.attrs["type"] != "managed" {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+	it.attrs["status"] = "active"
+	it.attrs["issuer"] = "Mock CA"
+	it.attrs["not_before"] = "2026-10-11T00:00:00Z"
+	it.attrs["not_after"] = "2027-01-11T00:00:00Z"
+	it.attrs["last_attempt_at"] = "2026-10-11T00:00:00Z"
+	if m.omitCertificateData {
+		writeJSON(w, http.StatusOK, map[string]any{"status": 0, "message": "Check complete"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": 0, "data": m.view(id, it, false)})
 }

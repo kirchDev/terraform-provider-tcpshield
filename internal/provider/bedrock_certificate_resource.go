@@ -187,7 +187,7 @@ func (r *bedrockCertificateResource) Schema(_ context.Context, _ resource.Schema
 			"The [NetherNet guide](https://docs.tcpshield.com/premium-features/nethernet) requires Premium or above for Bedrock support. " +
 			"Covered by mock tests only.\n\n" +
 			"A managed certificate returns immediately in `pending_dns`. Publish a DNS-only CNAME from `challenge_name` to `delegation_target`. " +
-			"Keep the CNAME for renewals. " +
+			"Use `tcpshield_bedrock_certificate_validation` after that record to wait for issuance. Keep the CNAME for renewals. " +
 			"Enable `https_signaling` on the Bedrock tunnel separately.\n\n" +
 			"Creation needs permission to list and read certificates. If the POST returns no id, the provider looks for a single new certificate with the requested type and all DNS names. " +
 			"For a returned id, a transient 404 or missing names can trigger up to two extra detail GETs. If names are still missing and the creation response cannot confirm them, one additional list GET must confirm all names for the same new id and type. " +
@@ -463,12 +463,12 @@ func (r *bedrockCertificateResource) Delete(ctx context.Context, req resource.De
 }
 
 func (r *bedrockCertificateResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
-	importCertificateIDs(ctx, req, resp)
+	importCertificateIDs(ctx, req, resp, false)
 }
 
-func importCertificateIDs(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+func importCertificateIDs(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse, validation bool) {
 	fields := []string{"network_id", "certificate_id"}
-	if strings.Count(req.ID, "/") == 2 {
+	if !validation && strings.Count(req.ID, "/") == 2 {
 		fields = append(fields, "upload_version")
 	}
 	ids, err := parseImportID(req.ID, fields...)
@@ -480,5 +480,9 @@ func importCertificateIDs(ctx context.Context, req resource.ImportStateRequest, 
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), ids[1])...)
 	if len(ids) == 3 {
 		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("upload_version"), ids[2])...)
+	}
+	if validation {
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("certificate_id"), ids[1])...)
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("timeout_seconds"), defaultValidationTimeout)...)
 	}
 }
