@@ -26,6 +26,8 @@ func TestAccMockNetworkLifecycle(t *testing.T) {
 				}},
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("tcpshield_network.n", "client_ban_seconds", "120"),
+					resource.TestCheckResourceAttr("tcpshield_network.n", "updated_at", "2026-10-12T00:00:00Z"),
+					resource.TestCheckResourceAttr("tcpshield_backend_set.a", "updated_at", "2026-10-11T00:00:00Z"),
 					resource.TestCheckResourceAttr("tcpshield_backend_set.a", "backends.#", "2"),
 					resource.TestCheckResourceAttr("tcpshield_country_firewall_rule.c", "country_code", "AD"),
 					resource.TestCheckResourceAttr("data.tcpshield_domain_verification.v", "verified", "false"),
@@ -38,6 +40,7 @@ func TestAccMockNetworkLifecycle(t *testing.T) {
 					resource.TestCheckResourceAttr("tcpshield_backend_set.a", "load_balancing_mode", "1"),
 					resource.TestCheckResourceAttr("tcpshield_backend_set.a", "backends.#", "1"),
 					resource.TestCheckResourceAttr("tcpshield_domain.d", "bac", "true"),
+					resource.TestCheckResourceAttr("tcpshield_domain.d", "updated_at", "2026-10-12T00:00:00Z"),
 					resource.TestCheckResourceAttrPair("tcpshield_domain.d", "backend_set_id", "tcpshield_backend_set.b", "id"),
 					resource.TestCheckResourceAttr("tcpshield_firewall_rule.ip", "whitelist", "true"),
 				),
@@ -223,6 +226,8 @@ resource "tcpshield_user_profile" "me" {
 				Config: cfg("Renamed"),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr("data.tcpshield_user.me", "plan_name", "Pro"),
+					resource.TestCheckResourceAttr("data.tcpshield_user.me", "notifications.0", "example"),
+					resource.TestCheckResourceAttr("data.tcpshield_user.me", "updated_at", "2026-10-12T00:00:00Z"),
 					resource.TestCheckResourceAttr("data.tcpshield_user.me", "lastname", "Renamed"),
 					resource.TestCheckResourceAttr("tcpshield_user_profile.me", "lastname", "Renamed"),
 				),

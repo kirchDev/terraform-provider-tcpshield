@@ -34,6 +34,7 @@ func networkDSAttrs() map[string]schema.Attribute {
 		"offline_kick_message":             dsStr("Kick message shown while every backend is down."),
 		"offline_favicon":                  dsStr("Base64 favicon shown while every backend is down."),
 		"created_at":                       dsStr("Creation timestamp."),
+		"updated_at":                       dsStr("Last update timestamp, when available."),
 	}
 }
 

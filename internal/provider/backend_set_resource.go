@@ -34,6 +34,7 @@ type apiBackendSet struct {
 	LoadBalancingMode int64      `json:"load_balancing_mode"`
 	Backends          *[]string  `json:"backends"`
 	CreatedAt         flexString `json:"created_at"`
+	UpdatedAt         flexString `json:"updated_at"`
 }
 
 type backendSetModel struct {
@@ -45,6 +46,7 @@ type backendSetModel struct {
 	VulcanACEnabled   types.Bool   `tfsdk:"vulcan_ac_enabled"`
 	LoadBalancingMode types.Int64  `tfsdk:"load_balancing_mode"`
 	CreatedAt         types.String `tfsdk:"created_at"`
+	UpdatedAt         types.String `tfsdk:"updated_at"`
 }
 
 // fill copies b into m. id is the entity's id from the request path: the
@@ -57,6 +59,7 @@ func (m *backendSetModel) fill(networkID, id int64, b apiBackendSet) {
 	m.VulcanACEnabled = types.BoolValue(b.VulcanACEnabled)
 	m.LoadBalancingMode = types.Int64Value(b.LoadBalancingMode)
 	m.CreatedAt = b.CreatedAt.value()
+	m.UpdatedAt = b.UpdatedAt.optionalValue()
 	// Only the single-entity read carries backends. When the response has them
 	// they are authoritative; when it has none the configured list stands.
 	if b.Backends != nil {
@@ -103,6 +106,7 @@ func (r *backendSetResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"vulcan_ac_enabled":   optBool("Enable the Vulcan anti-cheat integration."),
 			"load_balancing_mode": optInt("Load balancing mode, as the panel's numeric code."),
 			"created_at":          computedStr("Creation timestamp."),
+			"updated_at":          updatedAtAttr(),
 		},
 	}
 }
@@ -228,6 +232,7 @@ func backendSetDSAttrs() map[string]dschema.Attribute {
 		"vulcan_ac_enabled":   dsBool("Whether the Vulcan anti-cheat integration is enabled."),
 		"load_balancing_mode": dsInt("Load balancing mode, as the panel's numeric code."),
 		"created_at":          dsStr("Creation timestamp."),
+		"updated_at":          dsStr("Last update timestamp, when available."),
 	}
 }
 

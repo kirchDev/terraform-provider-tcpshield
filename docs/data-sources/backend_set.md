@@ -34,4 +34,5 @@ data "tcpshield_backend_set" "lobby" {
 - `load_balancing_mode` (Number) Load balancing mode, as the panel's numeric code.
 - `name` (String) Backend set name.
 - `proxy_protocol` (Boolean) Whether the PROXY protocol header is sent to the backends.
+- `updated_at` (String) Last update timestamp, when available.
 - `vulcan_ac_enabled` (Boolean) Whether the Vulcan anti-cheat integration is enabled.

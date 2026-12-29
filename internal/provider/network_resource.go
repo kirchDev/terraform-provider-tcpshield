@@ -75,6 +75,7 @@ type networkModel struct {
 	OfflineKickMessage            types.String `tfsdk:"offline_kick_message"`
 	OfflineFavicon                types.String `tfsdk:"offline_favicon"`
 	CreatedAt                     types.String `tfsdk:"created_at"`
+	UpdatedAt                     types.String `tfsdk:"updated_at"`
 }
 
 func (m *networkModel) fill(n apiNetwork) {
@@ -98,6 +99,7 @@ func (m *networkModel) fill(n apiNetwork) {
 	m.OfflineKickMessage = types.StringValue(n.OfflineKickMessage)
 	m.OfflineFavicon = types.StringValue(n.OfflineFavicon)
 	m.CreatedAt = n.CreatedAt.value()
+	m.UpdatedAt = n.UpdatedAt.optionalValue()
 }
 
 // settings is the PATCH body: every setting that differs from prior.
@@ -195,6 +197,10 @@ func idAttr(desc string) schema.Int64Attribute {
 	}
 }
 
+func updatedAtAttr() schema.StringAttribute {
+	return schema.StringAttribute{Computed: true, MarkdownDescription: "Last update timestamp, when returned by TCPShield."}
+}
+
 func parentIDAttr(desc string) schema.Int64Attribute {
 	return schema.Int64Attribute{
 		MarkdownDescription: desc,
@@ -232,6 +238,7 @@ func (r *networkResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"offline_kick_message":             optStr("Kick message shown while every backend is down."),
 			"offline_favicon":                  optStr("Base64 favicon shown while every backend is down."),
 			"created_at":                       computedStr("Creation timestamp."),
+			"updated_at":                       updatedAtAttr(),
 		},
 	}
 }

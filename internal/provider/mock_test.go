@@ -68,7 +68,7 @@ func (m *mockTCPShield) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	switch {
 	case p == "/user/summary":
-		data := map[string]any{"id": 1, "email": "test@example.com", "balance": "0", "plan_id": 2, "plan_name": "Pro", "commit_level": nil}
+		data := map[string]any{"id": 1, "email": "test@example.com", "balance": "0", "plan_id": 2, "plan_name": "Pro", "commit_level": nil, "notifications": []string{"example"}, "updated_at": "2026-10-12T00:00:00Z"}
 		for k, v := range m.profile {
 			data[k] = v
 		}
@@ -179,6 +179,7 @@ func (m *mockTCPShield) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for k, v := range b {
 			it.attrs[k] = v
 		}
+		it.attrs["updated_at"] = "2026-10-12T00:00:00Z"
 		writeJSON(w, 200, map[string]any{"status": 0, "message": "updated"})
 	case http.MethodDelete:
 		delete(m.items, id)
@@ -229,7 +230,7 @@ func isComputed(k string) bool {
 }
 
 func defaultsFor(collection string, id int64) map[string]any {
-	d := map[string]any{"created_at": "2026-10-11T00:00:00Z"}
+	d := map[string]any{"created_at": "2026-10-11T00:00:00Z", "updated_at": "2026-10-11T00:00:00Z"}
 	switch {
 	case collection == "/network":
 		d["premium"] = false

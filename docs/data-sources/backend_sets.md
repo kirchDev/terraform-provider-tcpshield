@@ -41,4 +41,5 @@ Read-Only:
 - `name` (String) Backend set name.
 - `network_id` (Number) Network the backend set belongs to.
 - `proxy_protocol` (Boolean) Whether the PROXY protocol header is sent to the backends.
+- `updated_at` (String) Last update timestamp, when available.
 - `vulcan_ac_enabled` (Boolean) Whether the Vulcan anti-cheat integration is enabled.

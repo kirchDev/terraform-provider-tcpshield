@@ -66,6 +66,7 @@ output "txt_record" {
 - `premium` (Boolean) Whether the network runs on a premium plan.
 - `protected_cname` (String) CNAME the network's domains point at to be protected.
 - `txt_verification` (String) TXT record value that proves ownership of the network's domains.
+- `updated_at` (String) Last update timestamp, when returned by TCPShield.
 
 ## Import
 

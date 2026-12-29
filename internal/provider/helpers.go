@@ -135,6 +135,15 @@ func (f *flexString) UnmarshalJSON(b []byte) error {
 
 func (f flexString) value() types.String { return types.StringValue(string(f)) }
 
+// optionalValue leaves missing timestamps null, including responses from
+// endpoints that omit updated_at entirely.
+func (f flexString) optionalValue() types.String {
+	if f == "" {
+		return types.StringNull()
+	}
+	return f.value()
+}
+
 // diagsT shortens the diagnostics pointer type in model helpers.
 type diagsT = diag.Diagnostics
 
