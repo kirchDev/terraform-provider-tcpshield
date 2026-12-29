@@ -414,14 +414,22 @@ func NewSentryTunnelFiltersDataSource() datasource.DataSource {
 
 type sentryTunnelFiltersDataSource struct{ dataSourceBase }
 
-type sentryFilterModel struct {
-	ID           types.Int64  `tfsdk:"id"`
-	InternalName types.String `tfsdk:"internal_name"`
-	HumanName    types.String `tfsdk:"human_name"`
+func sentryRuleDSAttrs() map[string]schema.Attribute {
+	return map[string]schema.Attribute{
+		"id":            dsInt("Numeric rule id."),
+		"start_port":    dsInt("First port of the range, when present."),
+		"end_port":      dsInt("Last port of the range, when present."),
+		"filter_id":     dsInt("Protocol filter id, when present."),
+		"is_active":     dsBool("Whether the rule is active, when present."),
+		"internal_name": dsStr("Internal name of the filter."),
+		"human_name":    dsStr("Display name of the filter."),
+		"created_at":    dsStr("Creation timestamp."),
+		"updated_at":    dsStr("Last update timestamp, when available."),
+	}
 }
 
 type sentryTunnelFiltersModel struct {
-	Filters []sentryFilterModel `tfsdk:"filters"`
+	Filters []sentryFirewallRuleDetails `tfsdk:"filters"`
 }
 
 func (d *sentryTunnelFiltersDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -432,11 +440,9 @@ func (d *sentryTunnelFiltersDataSource) Schema(_ context.Context, _ datasource.S
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Lists the protocol filters available to Sentry tunnel firewall rules (Minecraft Java, FiveM, TCP Generic, …).",
 		Attributes: map[string]schema.Attribute{
-			"filters": dsList("The filters.", map[string]schema.Attribute{
-				"id":            dsInt("Filter id, for `tcpshield_sentry_tunnel_firewall_rule.filter_id`."),
-				"internal_name": dsStr("Machine name, e.g. `mc`."),
-				"human_name":    dsStr("Display name, e.g. `Minecraft Java`."),
-			}),
+			"filters": dsList("The filters. The API can omit rule-specific fields in this catalog.", with(sentryRuleDSAttrs(), map[string]schema.Attribute{
+				"id": dsInt("Filter id, for `tcpshield_sentry_tunnel_firewall_rule.filter_id`."),
+			})),
 		},
 	}
 }
@@ -447,15 +453,46 @@ func (d *sentryTunnelFiltersDataSource) Read(ctx context.Context, _ datasource.R
 		resp.Diagnostics.AddError("Error listing Sentry tunnel filters", err.Error())
 		return
 	}
-	out := sentryTunnelFiltersModel{Filters: make([]sentryFilterModel, len(list))}
+	out := sentryTunnelFiltersModel{Filters: make([]sentryFirewallRuleDetails, len(list))}
 	for i, f := range list {
-		out.Filters[i] = sentryFilterModel{
-			ID:           types.Int64Value(f.ID),
-			InternalName: types.StringValue(f.InternalName),
-			HumanName:    types.StringValue(f.HumanName),
-		}
+		out.Filters[i].fill(f)
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &out)...)
+}
+
+// NewSentryTunnelFirewallRuleDataSource reads an individual rule by its global id.
+func NewSentryTunnelFirewallRuleDataSource() datasource.DataSource {
+	return &sentryTunnelFirewallRuleDataSource{}
+}
+
+type sentryTunnelFirewallRuleDataSource struct{ dataSourceBase }
+
+func (d *sentryTunnelFirewallRuleDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_sentry_tunnel_firewall_rule"
+}
+
+func (d *sentryTunnelFirewallRuleDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		MarkdownDescription: "Reads one Sentry tunnel firewall rule by rule id. The individual endpoint does not return the parent tunnel id.",
+		Attributes: with(sentryRuleDSAttrs(), map[string]schema.Attribute{
+			"id": dsPositiveID("Firewall rule id. This differs from the protocol filter id."),
+		}),
+	}
+}
+
+func (d *sentryTunnelFirewallRuleDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	var cfg sentryFirewallRuleDetails
+	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	f, err := readSentryFirewallRule(ctx, d.client, cfg.ID.ValueInt64())
+	if err != nil {
+		resp.Diagnostics.AddError("Error reading Sentry tunnel firewall rule", err.Error())
+		return
+	}
+	cfg.fill(f)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &cfg)...)
 }
 
 // NewSentryTunnelFirewallRulesDataSource lists the firewall rules of a tunnel.
@@ -479,17 +516,9 @@ func (d *sentryTunnelFirewallRulesDataSource) Schema(_ context.Context, _ dataso
 		MarkdownDescription: "Lists the firewall rules of a Sentry tunnel.",
 		Attributes: map[string]schema.Attribute{
 			"tunnel_id": dsRequiredInt("Sentry tunnel id."),
-			"rules": dsList("The rules.", map[string]schema.Attribute{
-				"tunnel_id":     dsInt("Sentry tunnel id."),
-				"id":            dsInt("Numeric rule id."),
-				"start_port":    dsInt("First port of the range."),
-				"end_port":      dsInt("Last port of the range."),
-				"filter_id":     dsInt("Protocol filter id."),
-				"is_active":     dsBool("Whether the rule is active."),
-				"internal_name": dsStr("Internal name of the rule's filter."),
-				"human_name":    dsStr("Display name of the rule's filter."),
-				"created_at":    dsStr("Creation timestamp."),
-			}),
+			"rules": dsList("The rules.", with(sentryRuleDSAttrs(), map[string]schema.Attribute{
+				"tunnel_id": dsInt("Sentry tunnel id."),
+			})),
 		},
 	}
 }

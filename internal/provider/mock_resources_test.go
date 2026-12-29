@@ -309,6 +309,7 @@ data "tcpshield_sentry_tunnel_filters" "all" {}
 				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel_analytics.s", "ingress.0.value", "1.5"),
 				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel_analytics.s", "egress.0.value", "0.5"),
 				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel_analytics.s", "max", "1.5"),
+				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel_filters.all", "filters.0.created_at", "2025-03-11 06:35:52.412 +0000 UTC"),
 				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel.s", "endpoint_private_key", "generated-private-key"),
 				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnels.all", "tunnels.#", "1"),
 				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel_setup_script.s", "script", "#!/bin/bash\necho setup"),

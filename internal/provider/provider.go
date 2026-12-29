@@ -131,6 +131,7 @@ func (p *TCPShieldProvider) DataSources(_ context.Context) []func() datasource.D
 		NewSentryTunnelBindPortDataSource,
 		NewSentryTunnelDataSource,
 		NewSentryTunnelFiltersDataSource,
+		NewSentryTunnelFirewallRuleDataSource,
 		NewSentryTunnelFirewallRulesDataSource,
 		NewSentryTunnelLocationsDataSource,
 		NewSentryTunnelSetupScriptDataSource,

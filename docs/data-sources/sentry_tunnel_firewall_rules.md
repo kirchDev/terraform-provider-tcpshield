@@ -35,11 +35,12 @@ data "tcpshield_sentry_tunnel_firewall_rules" "game" {
 Read-Only:
 
 - `created_at` (String) Creation timestamp.
-- `end_port` (Number) Last port of the range.
-- `filter_id` (Number) Protocol filter id.
-- `human_name` (String) Display name of the rule's filter.
+- `end_port` (Number) Last port of the range, when present.
+- `filter_id` (Number) Protocol filter id, when present.
+- `human_name` (String) Display name of the filter.
 - `id` (Number) Numeric rule id.
-- `internal_name` (String) Internal name of the rule's filter.
-- `is_active` (Boolean) Whether the rule is active.
-- `start_port` (Number) First port of the range.
+- `internal_name` (String) Internal name of the filter.
+- `is_active` (Boolean) Whether the rule is active, when present.
+- `start_port` (Number) First port of the range, when present.
 - `tunnel_id` (Number) Sentry tunnel id.
+- `updated_at` (String) Last update timestamp, when available.

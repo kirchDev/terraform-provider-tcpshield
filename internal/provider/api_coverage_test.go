@@ -2,6 +2,7 @@ package provider
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -70,6 +71,49 @@ data "tcpshield_firewall_rule" "other" {
 	if !slices.Contains(m.requests, "GET /networks/10/firewall") {
 		t.Error("firewall lookup did not use the requested network's list")
 	}
+}
+
+func TestAccMockSentryRuleFilterChange(t *testing.T) {
+	newMockTCPShield(t)
+	cfg := func(end, filter int) string {
+		return fmt.Sprintf(`
+resource "tcpshield_sentry_tunnel_firewall_rule" "r" {
+  tunnel_id = 19
+  start_port = 25565
+  end_port = %d
+  filter_id = %d
+  is_active = false
+}
+data "tcpshield_sentry_tunnel_firewall_rule" "r" {
+  id = tcpshield_sentry_tunnel_firewall_rule.r.id
+  depends_on = [tcpshield_sentry_tunnel_firewall_rule.r]
+}
+data "tcpshield_sentry_tunnel_firewall_rules" "all" {
+  tunnel_id = 19
+  depends_on = [tcpshield_sentry_tunnel_firewall_rule.r]
+}
+`, end, filter)
+	}
+	const addr = "tcpshield_sentry_tunnel_firewall_rule.r"
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{Config: cfg(25564, 9), ExpectError: regexp.MustCompile("Invalid port range")},
+			{Config: cfg(25565, 9), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("data."+addr, "internal_name", "mc"),
+				resource.TestCheckResourceAttr("data."+addr, "is_active", "false"),
+				resource.TestCheckResourceAttr("data."+addr, "filter_id", "9"),
+			)},
+			{Config: cfg(25566, 10), Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr(addr, "human_name", "TCP Generic"),
+				resource.TestCheckResourceAttr("data."+addr, "internal_name", "tcp"),
+				resource.TestCheckResourceAttr("data."+addr, "end_port", "25566"),
+				resource.TestCheckResourceAttr("data."+addr, "updated_at", "2026-10-12T00:00:00Z"),
+				resource.TestCheckResourceAttr("data.tcpshield_sentry_tunnel_firewall_rules.all", "rules.0.human_name", "TCP Generic"),
+			)},
+			liveImport(addr, []string{"tunnel_id"}),
+		},
+	})
 }
 
 func TestDomainCheckDoesNotHidePermissionFailures(t *testing.T) {

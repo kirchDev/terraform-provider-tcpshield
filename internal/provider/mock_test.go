@@ -179,6 +179,10 @@ func (m *mockTCPShield) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for k, v := range b {
 			it.attrs[k] = v
 		}
+		if strings.HasSuffix(it.collection, "/tunnelFirewall") && b["filter_id"] == float64(10) {
+			it.attrs["internal_name"] = "tcp"
+			it.attrs["human_name"] = "TCP Generic"
+		}
 		it.attrs["updated_at"] = "2026-10-12T00:00:00Z"
 		writeJSON(w, 200, map[string]any{"status": 0, "message": "updated"})
 	case http.MethodDelete:

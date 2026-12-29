@@ -47,6 +47,7 @@ resource "tcpshield_sentry_tunnel_firewall_rule" "minecraft" {
 - `human_name` (String) Display name of the rule's filter.
 - `id` (Number) Numeric rule id.
 - `internal_name` (String) Internal name of the rule's filter.
+- `updated_at` (String) Last update timestamp, when returned by TCPShield.
 
 ## Import
 

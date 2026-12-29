@@ -66,6 +66,10 @@ func parseImportID(id string, names ...string) ([]int64, error) {
 	return out, nil
 }
 
+// configured distinguishes an explicit false, zero or empty string from
+// omitted and still-unknown argument values.
+func configured(v attr.Value) bool { return !v.IsNull() && !v.IsUnknown() }
+
 // body is a JSON request body built from the plan. Its put* methods add a key
 // only when the planned value is known and differs from prior — on create prior
 // is null, so every configured value is sent; on update only what moved is. An
