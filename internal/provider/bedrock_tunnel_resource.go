@@ -126,15 +126,24 @@ func (r *bedrockTunnelResource) Metadata(_ context.Context, req resource.Metadat
 }
 
 func (r *bedrockTunnelResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
-	resp.Schema = schema.Schema{
+	resp.Schema = bedrockTunnelSchema()
+}
+
+func bedrockTunnelSchema() schema.Schema {
+	return schema.Schema{
 		MarkdownDescription: "A Bedrock tunnel: protected UDP ingress for Minecraft Bedrock Edition, forwarding to a backend set. " +
 			"Players connect to `allocated_cname`. Needs a plan with Geyser support (Premium or Enterprise) — on Pro the API answers " +
 			"`You cannot add any more bedrock tunnels.` **Not yet verified against the live API.**\n\n" +
 			"After creation, check `https_signaling_observed`. A missing or conflicting response produces a warning and keeps the tunnel and its CNAME. " +
-			"Refresh uses the value reported by the detail or list endpoint. If neither reports a value, only an earlier explicit request is retained. " +
-			"An update with an omitted setting reads it again before PATCH. If a previously known value disappears or the plan is stale, the provider stops before writing. " +
+			"Refresh uses the value reported by the detail or list endpoint. If neither reports a value, only an earlier explicit request is retained.\n\n" +
+			"Unless the plan changes `https_signaling`, the provider reads it again before PATCH, even for an unchanged explicit value. " +
+			"A failed lookup, a lost observation or a conflict with the plan stops the update before writing. " +
+			"Check the current value in the panel and make a fresh plan. If the setting stays unreported, you can set `https_signaling` explicitly to the intended value. In that case, leave it out of `ignore_changes` and review the new plan before applying.\n\n" +
+			"If `https_signaling_observed` is null and the new lookup returns no value, an unchanged explicit request can be sent again. " +
+			"Removing that request or ignoring a different value with `ignore_changes` blocks the update while the request is unconfirmed. " +
+			"To keep it, check that `https_signaling` in state agrees with the panel and your intent. Only then set the argument to that value and plan again.\n\n" +
 			"After an explicit update, a missing response value leaves the request in state with a warning and a null observation. " +
-			"A conflicting response or an unconfirmed attempt to preserve an omitted setting fails the update. Verify the panel before retrying.",
+			"A conflicting response fails the update. So does a missing response value after sending a boolean solely to preserve the setting.",
 		Attributes: map[string]schema.Attribute{
 			"network_id": parentIDAttr("Network the tunnel belongs to."),
 			"id":         idAttr("Numeric tunnel id."),
@@ -154,7 +163,7 @@ func (r *bedrockTunnelResource) Schema(_ context.Context, _ resource.SchemaReque
 			"https_signaling": schema.BoolAttribute{
 				Optional: true, Computed: true,
 				PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseNonNullStateForUnknown()},
-				MarkdownDescription: "Request HTTPS signaling for [NetherNet](https://docs.tcpshield.com/premium-features/nethernet). Activate a matching certificate first. This panel setting is absent from OpenAPI and unverified with API keys. When omitted, creation uses the server default and updates preserve the freshly read value. A request can remain in state without confirmation. Check `https_signaling_observed` before relying on HTTPS.",
+				MarkdownDescription: "Request HTTPS signaling for [NetherNet](https://docs.tcpshield.com/premium-features/nethernet). Activate a matching certificate first. This panel setting is absent from OpenAPI and unverified with API keys. Omitting this argument at creation uses the server default. Updates recheck unchanged values, including explicit ones. An ignored difference cannot authorize a change. Check `https_signaling_observed` before relying on HTTPS.",
 			},
 			"https_signaling_observed": schema.BoolAttribute{Computed: true, MarkdownDescription: "HTTPS signaling reported by the tunnel detail or network tunnel list. Null when neither endpoint reports it. If this differs from the request or is null, check the panel."},
 			"allocated_cname":          computedStr("Hostname players connect to."),
@@ -293,46 +302,36 @@ func (r *bedrockTunnelResource) Read(ctx context.Context, req resource.ReadReque
 
 func (r *bedrockTunnelResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	resp.State = req.State
-	var plan, state bedrockTunnelResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	var signaling types.Bool
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("https_signaling"), &signaling)...)
-	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	update := decodeTunnelUpdate(ctx, req, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	networkID, id := state.NetworkID.ValueInt64(), state.ID.ValueInt64()
-	send := signaling
-	if !configured(signaling) {
-		// A tunnel PATCH can reset omitted fields. Refresh immediately before
-		// writing so a stale plan cannot overwrite an intervening panel edit.
+	networkID, id := update.prior.NetworkID.ValueInt64(), update.prior.ID.ValueInt64()
+	var current types.Bool
+	var hasHistory bool
+	if update.refresh {
+		// A full PATCH can reset omitted fields. Read again just before writing.
 		history, diags := req.Private.GetKey(ctx, signalingKey)
 		resp.Diagnostics.Append(diags...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
-		current, err := readBedrockTunnel(ctx, r.client, networkID, id)
+		hasHistory = len(history) > 0
+		tunnel, err := readBedrockTunnel(ctx, r.client, networkID, id)
 		if err == nil {
-			err = current.resolveSignaling(ctx, r.client, networkID)
+			err = tunnel.resolveSignaling(ctx, r.client, networkID)
 		}
 		if err != nil {
-			resp.Diagnostics.AddError("Cannot preserve HTTPS signaling", err.Error())
+			resp.Diagnostics.AddError("Cannot preserve HTTPS signaling", "No PATCH was sent. Resolve the read error and create a fresh plan. "+err.Error())
 			return
 		}
-		send = current.signaling()
-		if send.IsNull() && (len(history) > 0 || configured(state.HTTPSSignaling)) {
-			resp.Diagnostics.AddError("Cannot preserve HTTPS signaling", "TCPShield no longer reports the tunnel's setting. Verify it in the panel and explicitly configure https_signaling before updating. No PATCH was sent.")
-			return
-		}
-		if !plan.HTTPSSignaling.IsUnknown() && !plan.HTTPSSignaling.Equal(send) {
-			resp.Diagnostics.AddError("HTTPS signaling changed", "The live setting changed since planning. No PATCH was sent. Refresh the plan before updating the tunnel.")
-			return
-		}
-		if send.IsNull() {
-			resp.Diagnostics.AddWarning(signalingUnconfirmed, "TCPShield has never reported this tunnel's HTTPS setting. The update omits https_signaling. Check the setting in the TCPShield panel after applying.")
-		}
+		current = tunnel.signaling()
 	}
-	if _, err := r.client.Write(ctx, http.MethodPatch, bedrockTunnelPath(networkID, id), plan.body(send), nil); err != nil {
+	fields, send := update.patch(current, hasHistory, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if _, err := r.client.Write(ctx, http.MethodPatch, bedrockTunnelPath(networkID, id), fields, nil); err != nil {
 		resp.Diagnostics.AddError("Error updating Bedrock tunnel", err.Error())
 		return
 	}
@@ -346,6 +345,7 @@ func (r *bedrockTunnelResource) Update(ctx context.Context, req resource.UpdateR
 		resp.Diagnostics.AddError("Error reading updated Bedrock tunnel", err.Error())
 		return
 	}
+	plan, signaling := update.plan, update.requested
 	plan.readSettings(ctx, r.client, networkID, got, &resp.Diagnostics)
 	plan.ObservedSignaling = plan.HTTPSSignaling
 	if configured(signaling) && plan.ObservedSignaling.IsNull() {
