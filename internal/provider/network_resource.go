@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"math"
 	"net/http"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
@@ -199,6 +200,10 @@ func idAttr(desc string) schema.Int64Attribute {
 
 func updatedAtAttr() schema.StringAttribute {
 	return schema.StringAttribute{Computed: true, MarkdownDescription: "Last update timestamp, when returned by TCPShield."}
+}
+
+func positiveParentID(desc string) schema.Int64Attribute {
+	return withIntRange(parentIDAttr(desc), 1, math.MaxInt64)
 }
 
 func parentIDAttr(desc string) schema.Int64Attribute {
