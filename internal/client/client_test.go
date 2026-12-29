@@ -112,6 +112,38 @@ func TestRetry(t *testing.T) {
 	}
 }
 
+func TestPostOnceDoesNotRetry(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.Method != http.MethodPost || r.Header.Get("X-API-Key") != "test" {
+			t.Error("expected authenticated POST")
+		}
+		w.Header().Set("Retry-After", "90")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "test", "test")
+	c.backoff = time.Nanosecond
+	_, err := c.PostOnce(t.Context(), "/check", nil)
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != 429 || apiErr.RetryAfter != 90*time.Second || calls != 1 {
+		t.Errorf("wanted one POST returning 429, got %d calls and %v", calls, err)
+	}
+}
+
+func TestRetryAfterHeader(t *testing.T) {
+	for _, invalid := range []string{"", "-2", "not a delay", "9223372036854775807", "19000000000000000000000000"} {
+		if got := retryAfterHeader(invalid); got != 0 {
+			t.Errorf("%q: got %s", invalid, got)
+		}
+	}
+	when := time.Now().UTC().Add(time.Minute).Format(http.TimeFormat)
+	if got := retryAfterHeader(when); got < 55*time.Second || got > time.Minute {
+		t.Errorf("unexpected delay for HTTP date: %s", got)
+	}
+}
+
 func TestRedirectNeverForwardsCredentialsOrBody(t *testing.T) {
 	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		t.Error("redirect followed")
