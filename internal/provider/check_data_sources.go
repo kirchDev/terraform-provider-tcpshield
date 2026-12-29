@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -22,11 +23,12 @@ import (
 
 // checkCall runs a verification call. A failed verification is an answer, not
 // an error — the API reports it as 403 {"error": "Failed to verify domain."} —
-// so a 403 comes back as ok=false with the error as the response.
+// other 403 responses must surface as permission or plan errors.
 func checkCall(ctx context.Context, d *dataSourceBase, method, path string, b any) (ok bool, response types.String, err error) {
 	raw, err := d.client.Do(ctx, method, path, b)
 	var apiErr *client.APIError
-	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden {
+	if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden &&
+		strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(apiErr.Message), "."), "Failed to verify domain") {
 		out, _ := json.Marshal(map[string]string{"error": apiErr.Message})
 		return false, types.StringValue(string(out)), nil
 	}
