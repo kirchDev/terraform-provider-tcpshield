@@ -66,6 +66,7 @@ type apiFirewallEntry struct {
 	CountryName string     `json:"country_name"`
 	Whitelist   bool       `json:"whitelist"`
 	CreatedAt   flexString `json:"created_at"`
+	UpdatedAt   flexString `json:"updated_at"`
 }
 
 func (k firewallKind) keyValue(e apiFirewallEntry) attr.Value {
@@ -116,6 +117,7 @@ func (r *firewallResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 			PlanModifiers:       []planmodifier.Bool{boolplanmodifier.RequiresReplace()},
 		},
 		"created_at": computedStr("Creation timestamp."),
+		"updated_at": updatedAtAttr(),
 	}
 	if r.kind.keyIsInt {
 		attrs[r.kind.key] = schema.Int64Attribute{
@@ -152,19 +154,20 @@ func getInt64(ctx context.Context, src attrGetter, name string, diags *diag.Diag
 	return v.ValueInt64()
 }
 
-func (r *firewallResource) list(ctx context.Context, networkID int64) ([]apiFirewallEntry, error) {
+func (k firewallKind) list(ctx context.Context, c *client.Client, networkID int64) ([]apiFirewallEntry, error) {
 	var list []apiFirewallEntry
-	err := r.client.Get(ctx, networkPath(networkID, r.kind.collection), &list)
+	err := c.Get(ctx, networkPath(networkID, k.collection), &list)
 	return list, err
 }
 
-func (r *firewallResource) setState(ctx context.Context, s *tfsdk.State, diags *diag.Diagnostics, networkID int64, e apiFirewallEntry) {
+func (k firewallKind) setState(ctx context.Context, s *tfsdk.State, diags *diag.Diagnostics, networkID int64, e apiFirewallEntry) {
 	diags.Append(s.SetAttribute(ctx, path.Root("network_id"), networkID)...)
 	diags.Append(s.SetAttribute(ctx, path.Root("id"), e.ID)...)
-	diags.Append(s.SetAttribute(ctx, path.Root(r.kind.key), r.kind.keyValue(e))...)
+	diags.Append(s.SetAttribute(ctx, path.Root(k.key), k.keyValue(e))...)
 	diags.Append(s.SetAttribute(ctx, path.Root("whitelist"), e.Whitelist)...)
 	diags.Append(s.SetAttribute(ctx, path.Root("created_at"), string(e.CreatedAt))...)
-	if r.kind.country {
+	diags.Append(s.SetAttribute(ctx, path.Root("updated_at"), e.UpdatedAt.optionalValue())...)
+	if k.country {
 		diags.Append(s.SetAttribute(ctx, path.Root("country_code"), e.CountryCode)...)
 		diags.Append(s.SetAttribute(ctx, path.Root("country_name"), e.CountryName)...)
 	}
@@ -196,16 +199,20 @@ func (r *firewallResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 
-	list, err := r.list(ctx, networkID)
+	id, idOK := client.CreatedID(raw)
+	if idOK {
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("network_id"), networkID)...)
+		resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
+	}
+	list, err := r.kind.list(ctx, r.client, networkID)
 	if err != nil {
 		resp.Diagnostics.AddError("Error reading "+r.kind.title, err.Error())
 		return
 	}
-	id, idOK := client.CreatedID(raw)
 	var found *apiFirewallEntry
 	for i := range list {
 		e := &list[i]
-		if idOK && e.ID == id || !idOK && r.kind.keyValue(*e).Equal(key) && (found == nil || e.ID > found.ID) {
+		if idOK && e.ID == id || !idOK && e.Whitelist == whitelist.ValueBool() && r.kind.keyValue(*e).Equal(key) && (found == nil || e.ID > found.ID) {
 			found = e
 		}
 	}
@@ -214,7 +221,7 @@ func (r *firewallResource) Create(ctx context.Context, req resource.CreateReques
 			fmt.Sprintf("the entry was created but GET %s does not list it", networkPath(networkID, r.kind.collection)))
 		return
 	}
-	r.setState(ctx, &resp.State, &resp.Diagnostics, networkID, *found)
+	r.kind.setState(ctx, &resp.State, &resp.Diagnostics, networkID, *found)
 }
 
 func (r *firewallResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -223,7 +230,7 @@ func (r *firewallResource) Read(ctx context.Context, req resource.ReadRequest, r
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	list, err := r.list(ctx, networkID)
+	list, err := r.kind.list(ctx, r.client, networkID)
 	if client.NotFound(err) {
 		resp.State.RemoveResource(ctx) // the network itself is gone
 		return
@@ -234,7 +241,7 @@ func (r *firewallResource) Read(ctx context.Context, req resource.ReadRequest, r
 	}
 	for _, e := range list {
 		if e.ID == id {
-			r.setState(ctx, &resp.State, &resp.Diagnostics, networkID, e)
+			r.kind.setState(ctx, &resp.State, &resp.Diagnostics, networkID, e)
 			return
 		}
 	}
@@ -269,6 +276,60 @@ func (r *firewallResource) ImportState(ctx context.Context, req resource.ImportS
 
 // --- data sources ---
 
+// NewFirewallRuleDataSource looks up an IP/CIDR entry within a network.
+func NewFirewallRuleDataSource() datasource.DataSource {
+	return &firewallRuleDataSource{kind: ipFirewall}
+}
+
+// NewASNFirewallRuleDataSource looks up an ASN entry within a network.
+func NewASNFirewallRuleDataSource() datasource.DataSource {
+	return &firewallRuleDataSource{kind: asnFirewall}
+}
+
+// NewCountryFirewallRuleDataSource looks up a country entry within a network.
+func NewCountryFirewallRuleDataSource() datasource.DataSource {
+	return &firewallRuleDataSource{kind: countryFirewall}
+}
+
+type firewallRuleDataSource struct {
+	dataSourceBase
+	kind firewallKind
+}
+
+func (d *firewallRuleDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_" + d.kind.typeName
+}
+
+func (d *firewallRuleDataSource) Schema(_ context.Context, _ datasource.SchemaRequest, resp *datasource.SchemaResponse) {
+	resp.Schema = dschema.Schema{
+		MarkdownDescription: fmt.Sprintf("Reads a single entry by id from a network's %s list. TCPShield has no individual GET for these entries.", d.kind.title),
+		Attributes: with(d.kind.entryAttrs(), map[string]dschema.Attribute{
+			"network_id": dsPositiveID("Network that owns the entry."),
+			"id":         dsPositiveID("Numeric entry id."),
+		}),
+	}
+}
+
+func (d *firewallRuleDataSource) Read(ctx context.Context, req datasource.ReadRequest, resp *datasource.ReadResponse) {
+	networkID := getInt64(ctx, req.Config, "network_id", &resp.Diagnostics)
+	id := getInt64(ctx, req.Config, "id", &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	list, err := d.kind.list(ctx, d.client, networkID)
+	if err != nil {
+		resp.Diagnostics.AddError("Error reading "+d.kind.title, err.Error())
+		return
+	}
+	for _, e := range list {
+		if e.ID == id {
+			d.kind.setState(ctx, &resp.State, &resp.Diagnostics, networkID, e)
+			return
+		}
+	}
+	resp.Diagnostics.AddError("Firewall entry not found", fmt.Sprintf("Network %d has no %s entry with id %d.", networkID, d.kind.title, id))
+}
+
 // NewFirewallRulesDataSource lists a network's IP firewall.
 func NewFirewallRulesDataSource() datasource.DataSource {
 	return &firewallRulesDataSource{kind: ipFirewall}
@@ -289,40 +350,23 @@ type firewallRulesDataSource struct {
 	kind firewallKind
 }
 
-func (d *firewallRulesDataSource) entryAttrs() map[string]dschema.Attribute {
+func (k firewallKind) entryAttrs() map[string]dschema.Attribute {
 	attrs := map[string]dschema.Attribute{
 		"id":         dsInt("Numeric entry id."),
 		"whitelist":  dsBool("`true` allows the source, `false` blocks it."),
 		"created_at": dsStr("Creation timestamp."),
+		"updated_at": dsStr("Last update timestamp, when available."),
 	}
-	if d.kind.keyIsInt {
-		attrs[d.kind.key] = dsInt(d.kind.keyDesc)
+	if k.keyIsInt {
+		attrs[k.key] = dsInt(k.keyDesc)
 	} else {
-		attrs[d.kind.key] = dsStr(d.kind.keyDesc)
+		attrs[k.key] = dsStr(k.keyDesc)
 	}
-	if d.kind.country {
+	if k.country {
 		attrs["country_code"] = dsStr("ISO country code.")
 		attrs["country_name"] = dsStr("Country name.")
 	}
 	return attrs
-}
-
-func (d *firewallRulesDataSource) entryTypes() map[string]attr.Type {
-	t := map[string]attr.Type{
-		"id":         types.Int64Type,
-		"whitelist":  types.BoolType,
-		"created_at": types.StringType,
-	}
-	if d.kind.keyIsInt {
-		t[d.kind.key] = types.Int64Type
-	} else {
-		t[d.kind.key] = types.StringType
-	}
-	if d.kind.country {
-		t["country_code"] = types.StringType
-		t["country_name"] = types.StringType
-	}
-	return t
 }
 
 func (d *firewallRulesDataSource) Metadata(_ context.Context, req datasource.MetadataRequest, resp *datasource.MetadataResponse) {
@@ -334,7 +378,7 @@ func (d *firewallRulesDataSource) Schema(_ context.Context, _ datasource.SchemaR
 		MarkdownDescription: fmt.Sprintf("Lists the entries of a network's %s.", d.kind.title),
 		Attributes: map[string]dschema.Attribute{
 			"network_id": dsRequiredInt("Network to list."),
-			"rules":      dsList("The entries.", d.entryAttrs()),
+			"rules":      dsList("The entries.", d.kind.entryAttrs()),
 		},
 	}
 }
@@ -344,18 +388,22 @@ func (d *firewallRulesDataSource) Read(ctx context.Context, req datasource.ReadR
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	var list []apiFirewallEntry
-	if err := d.client.Get(ctx, networkPath(networkID, d.kind.collection), &list); err != nil {
+	list, err := d.kind.list(ctx, d.client, networkID)
+	if err != nil {
 		resp.Diagnostics.AddError("Error listing "+d.kind.title, err.Error())
 		return
 	}
-	objType := types.ObjectType{AttrTypes: d.entryTypes()}
+	objType := types.ObjectType{AttrTypes: map[string]attr.Type{}}
+	for key, a := range d.kind.entryAttrs() {
+		objType.AttrTypes[key] = a.GetType()
+	}
 	elems := make([]attr.Value, 0, len(list))
 	for _, e := range list {
 		vals := map[string]attr.Value{
 			"id":         types.Int64Value(e.ID),
 			"whitelist":  types.BoolValue(e.Whitelist),
 			"created_at": e.CreatedAt.value(),
+			"updated_at": e.UpdatedAt.optionalValue(),
 			d.kind.key:   d.kind.keyValue(e),
 		}
 		if d.kind.country {

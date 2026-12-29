@@ -39,4 +39,5 @@ Read-Only:
 - `country_name` (String) Country name.
 - `created_at` (String) Creation timestamp.
 - `id` (Number) Numeric entry id.
+- `updated_at` (String) Last update timestamp, when available.
 - `whitelist` (Boolean) `true` allows the source, `false` blocks it.

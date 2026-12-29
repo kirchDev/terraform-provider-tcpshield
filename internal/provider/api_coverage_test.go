@@ -4,12 +4,71 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"slices"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 
 	"github.com/kirchDev/terraform-provider-tcpshield/internal/client"
 )
+
+func TestAccMockFirewallLookups(t *testing.T) {
+	m := newMockTCPShield(t)
+	const cfg = `
+resource "tcpshield_firewall_rule" "ip" {
+  network_id = 9
+  cidr = "203.0.113.1/32"
+  whitelist = true
+}
+resource "tcpshield_asn_firewall_rule" "asn" {
+  network_id = 9
+  asn = 64496
+}
+resource "tcpshield_country_firewall_rule" "country" {
+  network_id = 9
+  country_id = 1
+}
+data "tcpshield_firewall_rule" "ip" {
+  network_id = 9
+  id = tcpshield_firewall_rule.ip.id
+}
+data "tcpshield_asn_firewall_rule" "asn" {
+  network_id = 9
+  id = tcpshield_asn_firewall_rule.asn.id
+}
+data "tcpshield_country_firewall_rule" "country" {
+  network_id = 9
+  id = tcpshield_country_firewall_rule.country.id
+}
+`
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories(),
+		Steps: []resource.TestStep{
+			{Config: cfg, Check: resource.ComposeAggregateTestCheckFunc(
+				resource.TestCheckResourceAttr("data.tcpshield_firewall_rule.ip", "cidr", "203.0.113.1/32"),
+				resource.TestCheckResourceAttr("data.tcpshield_firewall_rule.ip", "whitelist", "true"),
+				resource.TestCheckResourceAttr("data.tcpshield_asn_firewall_rule.asn", "asn", "64496"),
+				resource.TestCheckResourceAttr("data.tcpshield_asn_firewall_rule.asn", "whitelist", "false"),
+				resource.TestCheckResourceAttr("data.tcpshield_country_firewall_rule.country", "country_code", "AD"),
+				resource.TestCheckResourceAttr("data.tcpshield_country_firewall_rule.country", "country_name", "Andorra"),
+				resource.TestCheckResourceAttrPair("data.tcpshield_country_firewall_rule.country", "updated_at", "tcpshield_country_firewall_rule.country", "updated_at"),
+			)},
+			{Config: cfg + `
+data "tcpshield_firewall_rule" "other" {
+  network_id = 10
+  id = tcpshield_firewall_rule.ip.id
+}
+`, ExpectError: regexp.MustCompile("Firewall entry not found")},
+		},
+	})
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !slices.Contains(m.requests, "GET /networks/10/firewall") {
+		t.Error("firewall lookup did not use the requested network's list")
+	}
+}
 
 func TestDomainCheckDoesNotHidePermissionFailures(t *testing.T) {
 	for _, msg := range []string{"Failed to verify domain.", "Permission denied", "Invalid API key"} {

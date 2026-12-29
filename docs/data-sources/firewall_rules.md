@@ -37,4 +37,5 @@ Read-Only:
 - `cidr` (String) CIDR range, e.g. `203.0.113.0/24`; a single address needs `/32`. The API rejects a bare IP (`Invalid Cidr formatting`) and keeps host bits as written. The plan caps the number of entries (Pro: 5, Enterprise: 50) — one past the cap fails at apply.
 - `created_at` (String) Creation timestamp.
 - `id` (Number) Numeric entry id.
+- `updated_at` (String) Last update timestamp, when available.
 - `whitelist` (Boolean) `true` allows the source, `false` blocks it.
