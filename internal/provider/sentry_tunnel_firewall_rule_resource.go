@@ -16,8 +16,9 @@ import (
 )
 
 var (
-	_ resource.Resource                = (*sentryTunnelFirewallRuleResource)(nil)
-	_ resource.ResourceWithImportState = (*sentryTunnelFirewallRuleResource)(nil)
+	_ resource.Resource                   = (*sentryTunnelFirewallRuleResource)(nil)
+	_ resource.ResourceWithImportState    = (*sentryTunnelFirewallRuleResource)(nil)
+	_ resource.ResourceWithValidateConfig = (*sentryTunnelFirewallRuleResource)(nil)
 )
 
 // NewSentryTunnelFirewallRuleResource manages a port range opened on a Sentry
@@ -30,17 +31,23 @@ type sentryTunnelFirewallRuleResource struct{ resourceBase }
 
 type apiSentryFirewallRule struct {
 	ID           int64      `json:"id"`
-	StartPort    int64      `json:"start_port"`
-	EndPort      int64      `json:"end_port"`
-	IsActive     bool       `json:"is_active"`
+	StartPort    *int64     `json:"start_port"`
+	EndPort      *int64     `json:"end_port"`
+	IsActive     *bool      `json:"is_active"`
 	InternalName string     `json:"internal_name"`
 	HumanName    string     `json:"human_name"`
-	FilterID     int64      `json:"filter_id"`
+	FilterID     *int64     `json:"filter_id"`
 	CreatedAt    flexString `json:"created_at"`
+	UpdatedAt    flexString `json:"updated_at"`
 }
 
 type sentryFirewallRuleModel struct {
-	TunnelID     types.Int64  `tfsdk:"tunnel_id"`
+	TunnelID types.Int64 `tfsdk:"tunnel_id"`
+	sentryFirewallRuleDetails
+}
+
+// The individual GET and filter catalog do not carry a tunnel id.
+type sentryFirewallRuleDetails struct {
 	ID           types.Int64  `tfsdk:"id"`
 	StartPort    types.Int64  `tfsdk:"start_port"`
 	EndPort      types.Int64  `tfsdk:"end_port"`
@@ -49,18 +56,24 @@ type sentryFirewallRuleModel struct {
 	InternalName types.String `tfsdk:"internal_name"`
 	HumanName    types.String `tfsdk:"human_name"`
 	CreatedAt    types.String `tfsdk:"created_at"`
+	UpdatedAt    types.String `tfsdk:"updated_at"`
 }
 
 func (m *sentryFirewallRuleModel) fill(tunnelID int64, f apiSentryFirewallRule) {
 	m.TunnelID = types.Int64Value(tunnelID)
+	m.sentryFirewallRuleDetails.fill(f)
+}
+
+func (m *sentryFirewallRuleDetails) fill(f apiSentryFirewallRule) {
 	m.ID = types.Int64Value(f.ID)
-	m.StartPort = types.Int64Value(f.StartPort)
-	m.EndPort = types.Int64Value(f.EndPort)
-	m.FilterID = types.Int64Value(f.FilterID)
-	m.IsActive = types.BoolValue(f.IsActive)
+	m.StartPort = types.Int64PointerValue(f.StartPort)
+	m.EndPort = types.Int64PointerValue(f.EndPort)
+	m.FilterID = types.Int64PointerValue(f.FilterID)
+	m.IsActive = types.BoolPointerValue(f.IsActive)
 	m.InternalName = types.StringValue(f.InternalName)
 	m.HumanName = types.StringValue(f.HumanName)
 	m.CreatedAt = f.CreatedAt.value()
+	m.UpdatedAt = f.UpdatedAt.optionalValue()
 }
 
 func (m *sentryFirewallRuleModel) body() body {
@@ -100,20 +113,35 @@ func (r *sentryTunnelFirewallRuleResource) Schema(_ context.Context, _ resource.
 				Validators:          []validator.Int64{int64validator.AtLeast(1)},
 			},
 			"is_active":     optBool("Whether the rule is active."),
-			"internal_name": computedStr("Internal name of the rule's filter."),
-			"human_name":    computedStr("Display name of the rule's filter."),
+			"internal_name": schema.StringAttribute{Computed: true, MarkdownDescription: "Internal name of the rule's filter."},
+			"human_name":    schema.StringAttribute{Computed: true, MarkdownDescription: "Display name of the rule's filter."},
 			"created_at":    computedStr("Creation timestamp."),
+			"updated_at":    updatedAtAttr(),
 		},
+	}
+}
+
+func (r *sentryTunnelFirewallRuleResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var cfg sentryFirewallRuleModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
+	if resp.Diagnostics.HasError() || !configured(cfg.StartPort) || !configured(cfg.EndPort) {
+		return
+	}
+	if cfg.StartPort.ValueInt64() > cfg.EndPort.ValueInt64() {
+		resp.Diagnostics.AddAttributeError(path.Root("end_port"), "Invalid port range", "end_port must be greater than or equal to start_port.")
 	}
 }
 
 func sentryFirewallRulePath(id int64) string { return fmt.Sprintf("/tunnelFirewall/%d", id) }
 
-func (r *sentryTunnelFirewallRuleResource) read(ctx context.Context, id int64) (apiSentryFirewallRule, error) {
+func readSentryFirewallRule(ctx context.Context, c *client.Client, id int64) (apiSentryFirewallRule, error) {
 	var f apiSentryFirewallRule
-	raw, err := r.client.Do(ctx, http.MethodGet, sentryFirewallRulePath(id), nil)
+	raw, err := c.Do(ctx, http.MethodGet, sentryFirewallRulePath(id), nil)
 	if err == nil {
 		err = client.DecodeOne(raw, &f)
+	}
+	if err == nil && f.ID != id {
+		return f, fmt.Errorf("TCPShield returned firewall rule id %d when reading %d", f.ID, id)
 	}
 	return f, err
 }
@@ -133,8 +161,8 @@ func (r *sentryTunnelFirewallRuleResource) Create(ctx context.Context, req resou
 	id, ok := client.CreatedID(raw)
 	if !ok {
 		id, err = findNewest(ctx, r.client, fmt.Sprintf("/tunnel/%d/tunnelFirewalls", tunnelID), func(f apiSentryFirewallRule) (int64, bool) {
-			return f.ID, f.StartPort == plan.StartPort.ValueInt64() && f.EndPort == plan.EndPort.ValueInt64() &&
-				f.FilterID == plan.FilterID.ValueInt64()
+			return f.ID, types.Int64PointerValue(f.StartPort).Equal(plan.StartPort) && types.Int64PointerValue(f.EndPort).Equal(plan.EndPort) &&
+				types.Int64PointerValue(f.FilterID).Equal(plan.FilterID)
 		})
 		if err != nil {
 			resp.Diagnostics.AddError("Error locating created Sentry tunnel firewall rule", err.Error())
@@ -144,7 +172,7 @@ func (r *sentryTunnelFirewallRuleResource) Create(ctx context.Context, req resou
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("tunnel_id"), tunnelID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
 
-	got, err := r.read(ctx, id)
+	got, err := readSentryFirewallRule(ctx, r.client, id)
 	if err != nil {
 		resp.Diagnostics.AddError("Error reading created Sentry tunnel firewall rule", err.Error())
 		return
@@ -159,7 +187,7 @@ func (r *sentryTunnelFirewallRuleResource) Read(ctx context.Context, req resourc
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	got, err := r.read(ctx, state.ID.ValueInt64())
+	got, err := readSentryFirewallRule(ctx, r.client, state.ID.ValueInt64())
 	if client.NotFound(err) {
 		resp.State.RemoveResource(ctx)
 		return
@@ -186,7 +214,7 @@ func (r *sentryTunnelFirewallRuleResource) Update(ctx context.Context, req resou
 		resp.Diagnostics.AddError("Error updating Sentry tunnel firewall rule", err.Error())
 		return
 	}
-	got, err := r.read(ctx, id)
+	got, err := readSentryFirewallRule(ctx, r.client, id)
 	if err != nil {
 		resp.Diagnostics.AddError("Error reading updated Sentry tunnel firewall rule", err.Error())
 		return

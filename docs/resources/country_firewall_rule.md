@@ -39,6 +39,7 @@ resource "tcpshield_country_firewall_rule" "andorra" {
 - `country_name` (String) Country name TCPShield resolved `country_id` to.
 - `created_at` (String) Creation timestamp.
 - `id` (Number) Numeric entry id.
+- `updated_at` (String) Last update timestamp, when returned by TCPShield.
 
 ## Import
 

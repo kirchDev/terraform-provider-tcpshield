@@ -37,4 +37,5 @@ Read-Only:
 - `asn` (Number) Autonomous system number, e.g. `13335`.
 - `created_at` (String) Creation timestamp.
 - `id` (Number) Numeric entry id.
+- `updated_at` (String) Last update timestamp, when available.
 - `whitelist` (Boolean) `true` allows the source, `false` blocks it.

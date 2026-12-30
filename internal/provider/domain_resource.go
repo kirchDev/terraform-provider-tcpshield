@@ -32,6 +32,7 @@ type apiDomain struct {
 	BAC          bool       `json:"bac"`
 	Verified     bool       `json:"verified"`
 	CreatedAt    flexString `json:"created_at"`
+	UpdatedAt    flexString `json:"updated_at"`
 }
 
 type domainModel struct {
@@ -42,6 +43,7 @@ type domainModel struct {
 	BAC          types.Bool   `tfsdk:"bac"`
 	Verified     types.Bool   `tfsdk:"verified"`
 	CreatedAt    types.String `tfsdk:"created_at"`
+	UpdatedAt    types.String `tfsdk:"updated_at"`
 }
 
 func (m *domainModel) fill(networkID int64, d apiDomain) {
@@ -52,6 +54,7 @@ func (m *domainModel) fill(networkID int64, d apiDomain) {
 	m.BAC = types.BoolValue(d.BAC)
 	m.Verified = types.BoolValue(d.Verified)
 	m.CreatedAt = d.CreatedAt.value()
+	m.UpdatedAt = d.UpdatedAt.optionalValue()
 }
 
 func (r *domainResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -76,6 +79,7 @@ func (r *domainResource) Schema(_ context.Context, _ resource.SchemaRequest, res
 			"bac":        optBool("The domain's BAC switch, as shown in the TCPShield panel."),
 			"verified":   computedBool("Whether TCPShield has verified the domain's DNS."),
 			"created_at": computedStr("Creation timestamp."),
+			"updated_at": updatedAtAttr(),
 		},
 	}
 }
@@ -208,6 +212,7 @@ func domainDSAttrs() map[string]dschema.Attribute {
 		"bac":            dsBool("The domain's BAC switch, as shown in the TCPShield panel."),
 		"verified":       dsBool("Whether TCPShield has verified the domain's DNS."),
 		"created_at":     dsStr("Creation timestamp."),
+		"updated_at":     dsStr("Last update timestamp, when available."),
 	}
 }
 

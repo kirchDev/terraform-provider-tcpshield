@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -64,6 +65,10 @@ func parseImportID(id string, names ...string) ([]int64, error) {
 	}
 	return out, nil
 }
+
+// configured distinguishes an explicit false, zero or empty string from
+// omitted and still-unknown argument values.
+func configured(v attr.Value) bool { return !v.IsNull() && !v.IsUnknown() }
 
 // body is a JSON request body built from the plan. Its put* methods add a key
 // only when the planned value is known and differs from prior — on create prior
@@ -135,6 +140,15 @@ func (f *flexString) UnmarshalJSON(b []byte) error {
 
 func (f flexString) value() types.String { return types.StringValue(string(f)) }
 
+// optionalValue leaves missing timestamps null, including responses from
+// endpoints that omit updated_at entirely.
+func (f flexString) optionalValue() types.String {
+	if f == "" {
+		return types.StringNull()
+	}
+	return f.value()
+}
+
 // diagsT shortens the diagnostics pointer type in model helpers.
 type diagsT = diag.Diagnostics
 
@@ -166,7 +180,9 @@ func networkPath(networkID int64, rest string) string {
 // *_json attributes, so whitespace in the response never surfaces as a diff.
 func jsonValue(raw json.RawMessage) types.String {
 	var v any
-	if err := json.Unmarshal(raw, &v); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if err := decoder.Decode(&v); err != nil || !json.Valid(raw) {
 		return types.StringValue(strings.TrimSpace(string(raw)))
 	}
 	b, _ := json.Marshal(v)

@@ -23,11 +23,16 @@ import (
 // Entities live in one id space; a collection path selects the entities of one
 // parent, and an item path ends in the entity's id.
 type mockTCPShield struct {
-	mu       sync.Mutex
-	profile  map[string]any
-	nextID   int64
-	items    map[int64]*mockItem
-	requests []string
+	mu                  sync.Mutex
+	profile             map[string]any
+	nextID              int64
+	items               map[int64]*mockItem
+	requests            []string
+	signaling           []any // nil when omitted on the wire, distinct from false
+	omitSignalingDetail bool
+	omitSignalingList   bool
+	ignoreSignaling     bool
+	omitCertificateData bool
 }
 
 type mockItem struct {
@@ -49,6 +54,16 @@ func newMockTCPShield(t *testing.T) *mockTCPShield {
 	return m
 }
 
+func countRequest(requests []string, want string) int {
+	n := 0
+	for _, got := range requests {
+		if got == want {
+			n++
+		}
+	}
+	return n
+}
+
 // collectionKey canonicalises a collection path: the Sentry firewall is created
 // under /tunnel/{id}/tunnelFirewall and listed under …/tunnelFirewalls.
 func collectionKey(p string) string {
@@ -67,8 +82,19 @@ func (m *mockTCPShield) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
+	case strings.HasSuffix(p, "/bedrockCertificates/suggestions"):
+		writeJSON(w, http.StatusOK, []map[string]any{
+			{"apex": "example.org", "from": []string{"play.example.org", "java.example.org"}},
+		})
+		return
+	case strings.HasSuffix(p, "/bedrockCertificates") && r.Method == http.MethodPost:
+		m.createCertificate(w, r)
+		return
+	case strings.Contains(p, "/bedrockCertificates/") && strings.HasSuffix(p, "/check"):
+		m.checkCertificate(w, r)
+		return
 	case p == "/user/summary":
-		data := map[string]any{"id": 1, "email": "test@example.com", "balance": "0", "plan_id": 2, "plan_name": "Pro", "commit_level": nil}
+		data := map[string]any{"id": 1, "email": "test@example.com", "balance": "0", "plan_id": 2, "plan_name": "Pro", "commit_level": nil, "notifications": []string{"example"}, "updated_at": "2026-10-12T00:00:00Z"}
 		for k, v := range m.profile {
 			data[k] = v
 		}
@@ -146,7 +172,14 @@ func (m *mockTCPShield) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		case http.MethodPost:
 			m.nextID++
 			attrs := defaultsFor(key, m.nextID)
-			for k, v := range decodeBody(r) {
+			b := decodeBody(r)
+			if strings.HasSuffix(key, "/bedrockTunnel") {
+				m.signaling = append(m.signaling, b["https_signaling"])
+				if m.ignoreSignaling {
+					b["https_signaling"] = false
+				}
+			}
+			for k, v := range b {
 				attrs[k] = v
 			}
 			m.items[m.nextID] = &mockItem{collection: key, attrs: attrs}
@@ -167,6 +200,12 @@ func (m *mockTCPShield) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, m.view(id, it, false))
 	case http.MethodPatch, http.MethodPut:
 		b := decodeBody(r)
+		if strings.HasSuffix(it.collection, "/bedrockTunnel") {
+			m.signaling = append(m.signaling, b["https_signaling"])
+			if m.ignoreSignaling {
+				b["https_signaling"] = false
+			}
+		}
 		if replaces(it.collection) {
 			fresh := defaultsFor(it.collection, id)
 			for k, v := range it.attrs {
@@ -179,6 +218,11 @@ func (m *mockTCPShield) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for k, v := range b {
 			it.attrs[k] = v
 		}
+		if strings.HasSuffix(it.collection, "/tunnelFirewall") && b["filter_id"] == float64(10) {
+			it.attrs["internal_name"] = "tcp"
+			it.attrs["human_name"] = "TCP Generic"
+		}
+		it.attrs["updated_at"] = "2026-10-12T00:00:00Z"
 		writeJSON(w, 200, map[string]any{"status": 0, "message": "updated"})
 	case http.MethodDelete:
 		delete(m.items, id)
@@ -207,6 +251,9 @@ func (m *mockTCPShield) view(id int64, it *mockItem, inList bool) map[string]any
 			delete(out, "id")
 		}
 	}
+	if strings.HasSuffix(it.collection, "/bedrockTunnel") && ((inList && m.omitSignalingList) || (!inList && m.omitSignalingDetail)) {
+		delete(out, "https_signaling")
+	}
 	return out
 }
 
@@ -229,7 +276,7 @@ func isComputed(k string) bool {
 }
 
 func defaultsFor(collection string, id int64) map[string]any {
-	d := map[string]any{"created_at": "2026-10-11T00:00:00Z"}
+	d := map[string]any{"created_at": "2026-10-11T00:00:00Z", "updated_at": "2026-10-11T00:00:00Z"}
 	switch {
 	case collection == "/network":
 		d["premium"] = false
@@ -262,6 +309,10 @@ func defaultsFor(collection string, id int64) map[string]any {
 		d["location"] = "ANY"
 		d["endpoint_public_key"] = "generated-public-key"
 		d["endpoint_private_key"] = "generated-private-key"
+		d["tunnel_users"] = []map[string]any{{
+			"tunnel_id": id, "user_id": 42, "permission_id": 1, "verified": false,
+		}}
+		d["ingress"] = uint64(1<<64 - 1)
 		d["tunnel_addresses"] = []map[string]any{{
 			"ip_address_public": "198.51.100.1", "ip_address_private": "10.0.0.1",
 			"peer_ip_address_private": "10.0.0.2", "location": "ANY",

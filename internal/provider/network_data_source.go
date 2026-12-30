@@ -24,7 +24,7 @@ func networkDSAttrs() map[string]schema.Attribute {
 		"client_allow_seconds":             dsInt("Seconds a client stays allowed after it passed verification."),
 		"mitigation_message":               dsStr("Kick message shown to a client during mitigation."),
 		"vpn_block":                        dsBool("Whether connections from known VPNs and proxies are blocked."),
-		"webhook_url":                      dsStr("URL notified when an attack starts or ends."),
+		"webhook_url":                      dsSensitiveStr("Webhook URL notified when an attack starts or ends. Protect access to the state backend."),
 		"attack_emails":                    dsBool("Whether an email is sent when an attack is detected."),
 		"verification_server":              dsBool("Whether players are routed through the verification server."),
 		"antivpn_kick_msg":                 dsStr("Kick message for a client blocked by `vpn_block`."),
@@ -34,6 +34,7 @@ func networkDSAttrs() map[string]schema.Attribute {
 		"offline_kick_message":             dsStr("Kick message shown while every backend is down."),
 		"offline_favicon":                  dsStr("Base64 favicon shown while every backend is down."),
 		"created_at":                       dsStr("Creation timestamp."),
+		"updated_at":                       dsStr("Last update timestamp, when available."),
 	}
 }
 

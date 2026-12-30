@@ -37,8 +37,10 @@ Read-Only:
 - `allocated_cname` (String) Hostname players connect to.
 - `backend_set_id` (Number) Backend set the tunnel forwards to.
 - `created_at` (String) Creation timestamp.
+- `https_signaling` (Boolean) NetherNet HTTPS signaling reported by TCPShield, or null when the API omits this panel field.
 - `id` (Number) Numeric tunnel id.
 - `location` (String) Ingress location.
 - `name` (String) Tunnel name.
 - `network_id` (Number) Network the tunnel belongs to.
 - `proxy_protocol` (Number) PROXY protocol mode, as the panel's numeric code.
+- `updated_at` (String) Last update timestamp, when available.

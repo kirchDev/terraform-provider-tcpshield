@@ -19,7 +19,16 @@ data "tcpshield_analytics" "users" {
 }
 
 output "unique_users" {
-  value = jsondecode(data.tcpshield_analytics.users.json).value
+  value = data.tcpshield_analytics.users.value
+}
+
+data "tcpshield_analytics" "domains" {
+  network_id = data.tcpshield_network.main.id
+  metric     = "topDomains"
+}
+
+output "ranked_domains" {
+  value = data.tcpshield_analytics.domains.top_domains
 }
 ```
 
@@ -33,4 +42,14 @@ output "unique_users" {
 
 ### Read-Only
 
-- `json` (String) The metric as normalised JSON — use `jsondecode()`; the shape differs per metric.
+- `json` (String) The complete metric as normalised JSON. Use `jsondecode()` for responses without a documented shape.
+- `top_domains` (Attributes List) Ranked results for `topDomains` when available. (see [below for nested schema](#nestedatt--top_domains))
+- `value` (Number) The numeric result for `bounceRate`, `uniqueUsers` and `mitigatedCount` when available.
+
+<a id="nestedatt--top_domains"></a>
+### Nested Schema for `top_domains`
+
+Read-Only:
+
+- `key` (String) Domain name.
+- `value` (Number) Reported count.

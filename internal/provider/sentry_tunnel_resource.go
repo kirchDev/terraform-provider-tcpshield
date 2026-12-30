@@ -24,10 +24,10 @@ import (
 var (
 	_ resource.Resource                = (*sentryTunnelResource)(nil)
 	_ resource.ResourceWithImportState = (*sentryTunnelResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*sentryTunnelResource)(nil)
 )
 
-// NewSentryTunnelResource manages a Sentry tunnel — an account-level WireGuard
-// tunnel that fronts any TCP/UDP service, not tied to a network.
+// NewSentryTunnelResource manages an account-level Sentry tunnel.
 func NewSentryTunnelResource() resource.Resource { return &sentryTunnelResource{} }
 
 type sentryTunnelResource struct{ resourceBase }
@@ -39,6 +39,13 @@ type apiTunnelAddress struct {
 	Location             string `json:"location"`
 }
 
+type apiTunnelUser struct {
+	TunnelID     int64 `json:"tunnel_id"`
+	UserID       int64 `json:"user_id"`
+	PermissionID int64 `json:"permission_id"`
+	Verified     *bool `json:"verified"`
+}
+
 type apiSentryTunnel struct {
 	ID                       int64              `json:"id"`
 	Name                     string             `json:"name"`
@@ -47,13 +54,15 @@ type apiSentryTunnel struct {
 	EndpointPeer             string             `json:"endpoint_peer"`
 	BindPort                 int64              `json:"bind_port"`
 	Location                 string             `json:"location"`
-	CurrentBandwidthUsage    int64              `json:"current_bandwidth_usage"`
-	MonthBandwidthUsage      int64              `json:"month_bandwidth_usage"`
-	CumulativeBandwidthUsage int64              `json:"cumulative_bandwidth_usage"`
-	Ingress                  int64              `json:"ingress"`
-	Egress                   int64              `json:"egress"`
+	CurrentBandwidthUsage    uint64             `json:"current_bandwidth_usage"`
+	MonthBandwidthUsage      uint64             `json:"month_bandwidth_usage"`
+	CumulativeBandwidthUsage uint64             `json:"cumulative_bandwidth_usage"`
+	Ingress                  uint64             `json:"ingress"`
+	Egress                   uint64             `json:"egress"`
+	TunnelUsers              []apiTunnelUser    `json:"tunnel_users"`
 	TunnelAddresses          []apiTunnelAddress `json:"tunnel_addresses"`
 	CreatedAt                flexString         `json:"created_at"`
+	UpdatedAt                flexString         `json:"updated_at"`
 }
 
 var tunnelAddressType = types.ObjectType{AttrTypes: map[string]attr.Type{
@@ -80,6 +89,30 @@ func tunnelAddresses(in []apiTunnelAddress, diags *diag.Diagnostics) types.List 
 	return list
 }
 
+var tunnelUserType = types.ObjectType{AttrTypes: map[string]attr.Type{
+	"tunnel_id":     types.Int64Type,
+	"user_id":       types.Int64Type,
+	"permission_id": types.Int64Type,
+	"verified":      types.BoolType,
+}}
+
+func tunnelUsers(in []apiTunnelUser, diags *diag.Diagnostics) types.List {
+	elems := make([]attr.Value, len(in))
+	for i, u := range in {
+		obj, d := types.ObjectValue(tunnelUserType.AttrTypes, map[string]attr.Value{
+			"tunnel_id":     types.Int64Value(u.TunnelID),
+			"user_id":       types.Int64Value(u.UserID),
+			"permission_id": types.Int64Value(u.PermissionID),
+			"verified":      types.BoolPointerValue(u.Verified),
+		})
+		diags.Append(d...)
+		elems[i] = obj
+	}
+	list, d := types.ListValue(tunnelUserType, elems)
+	diags.Append(d...)
+	return list
+}
+
 type sentryTunnelModel struct {
 	ID                 types.Int64  `tfsdk:"id"`
 	Name               types.String `tfsdk:"name"`
@@ -88,8 +121,10 @@ type sentryTunnelModel struct {
 	Location           types.String `tfsdk:"location"`
 	EndpointPublicKey  types.String `tfsdk:"endpoint_public_key"`
 	EndpointPrivateKey types.String `tfsdk:"endpoint_private_key"`
+	TunnelUsers        types.List   `tfsdk:"tunnel_users"`
 	TunnelAddresses    types.List   `tfsdk:"tunnel_addresses"`
 	CreatedAt          types.String `tfsdk:"created_at"`
+	UpdatedAt          types.String `tfsdk:"updated_at"`
 }
 
 func (m *sentryTunnelModel) fill(t apiSentryTunnel, diags *diag.Diagnostics) {
@@ -100,8 +135,10 @@ func (m *sentryTunnelModel) fill(t apiSentryTunnel, diags *diag.Diagnostics) {
 	m.Location = types.StringValue(t.Location)
 	m.EndpointPublicKey = types.StringValue(t.EndpointPublicKey)
 	m.EndpointPrivateKey = types.StringValue(t.EndpointPrivateKey)
+	m.TunnelUsers = tunnelUsers(t.TunnelUsers, diags)
 	m.TunnelAddresses = tunnelAddresses(t.TunnelAddresses, diags)
 	m.CreatedAt = t.CreatedAt.value()
+	m.UpdatedAt = t.UpdatedAt.optionalValue()
 }
 
 func (r *sentryTunnelResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -110,7 +147,8 @@ func (r *sentryTunnelResource) Metadata(_ context.Context, req resource.Metadata
 
 func (r *sentryTunnelResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "A Sentry tunnel: an account-level WireGuard tunnel that puts TCPShield's filtering in front of any TCP/UDP service. " +
+		MarkdownDescription: "An account-level Sentry tunnel for TCP/UDP services. This resource uses the [published API](https://swagger.tcpshield.com/). " +
+			"See [Sentry v2](https://docs.tcpshield.com/vxlan/sentry-tunnel-features) before migrating an existing tunnel. The provider does not recreate legacy tunnels automatically. " +
 			"Install it on the origin with `tcpshield_sentry_tunnel_setup_script`, then open ports with `tcpshield_sentry_tunnel_firewall_rule`. " +
 			"**Not yet verified against the live API** — creation failed server-side on the test account (`Allocating not used IP address failed.`).",
 		Attributes: map[string]schema.Attribute{
@@ -121,7 +159,7 @@ func (r *sentryTunnelResource) Schema(_ context.Context, _ resource.SchemaReques
 				Validators:          []validator.String{stringvalidator.LengthBetween(3, 50)},
 			},
 			"endpoint_peer": schema.StringAttribute{
-				MarkdownDescription: "Public address of the origin's WireGuard peer.",
+				MarkdownDescription: "Public address of the origin's tunnel endpoint.",
 				Required:            true,
 				Validators:          []validator.String{stringvalidator.LengthAtMost(128)},
 			},
@@ -140,17 +178,26 @@ func (r *sentryTunnelResource) Schema(_ context.Context, _ resource.SchemaReques
 				},
 			},
 			"endpoint_public_key": schema.StringAttribute{
-				MarkdownDescription: "WireGuard public key of the origin's endpoint. TCPShield generates one on create; set it to bring your own key.",
+				MarkdownDescription: "Public key of the origin's endpoint. TCPShield generates one on create. Set it to bring your own key.",
 				Optional:            true,
 				Computed:            true,
 				Validators:          []validator.String{stringvalidator.LengthAtMost(64)},
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"endpoint_private_key": schema.StringAttribute{
-				MarkdownDescription: "WireGuard private key TCPShield generated for the origin's endpoint.",
+				MarkdownDescription: "Private key returned for the origin's endpoint. Protect access to the state backend.",
 				Computed:            true,
 				Sensitive:           true,
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
+			"tunnel_users": schema.ListNestedAttribute{
+				MarkdownDescription: "Users and permission ids associated with the tunnel.",
+				Computed:            true,
+				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
+					"tunnel_id":     schema.Int64Attribute{Computed: true, MarkdownDescription: "Associated tunnel id."},
+					"user_id":       schema.Int64Attribute{Computed: true, MarkdownDescription: "User id."},
+					"permission_id": schema.Int64Attribute{Computed: true, MarkdownDescription: "Permission id."},
+					"verified":      schema.BoolAttribute{Computed: true, MarkdownDescription: "Verification status, or null when unavailable."},
+				}},
 			},
 			"tunnel_addresses": schema.ListNestedAttribute{
 				MarkdownDescription: "Addresses allocated to the tunnel.",
@@ -164,7 +211,23 @@ func (r *sentryTunnelResource) Schema(_ context.Context, _ resource.SchemaReques
 				}},
 			},
 			"created_at": computedStr("Creation timestamp."),
+			"updated_at": updatedAtAttr(),
 		},
+	}
+}
+
+// A rename or peer update keeps the existing key pair. Decide after the
+// attribute plan modifiers have resolved an omitted public key and location.
+func (r *sentryTunnelResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+		return
+	}
+	var plan, state sentryTunnelModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if !resp.Diagnostics.HasError() && plan.EndpointPrivateKey.IsUnknown() &&
+		plan.Location.Equal(state.Location) && plan.EndpointPublicKey.Equal(state.EndpointPublicKey) {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("endpoint_private_key"), state.EndpointPrivateKey)...)
 	}
 }
 

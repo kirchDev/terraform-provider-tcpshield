@@ -16,7 +16,7 @@ Retyping a change is exactly how the two drift; one reflowed line or reworded cl
 
 ## What this repo is
 
-A first-party **OpenTofu / Terraform provider for [TCPShield](https://tcpshield.com)** (DDoS protection for Minecraft and other game servers), owned by kirchDev. It covers the complete [TCPShield REST API](https://swagger.tcpshield.com/) — networks, backend sets, domains, the IP/ASN/country firewalls, Bedrock tunnels, Sentry tunnels and their firewall rules, plus the account.
+A first-party **OpenTofu / Terraform provider for [TCPShield](https://tcpshield.com)** (DDoS protection for Minecraft and other game servers), owned by kirchDev. It covers networks, backend sets, domains, IP/ASN/country firewalls, Bedrock tunnels and certificates, Sentry tunnels and their firewall rules, plus the account. [API coverage](API_COVERAGE.md) maps the [published API](https://swagger.tcpshield.com/) to each feature.
 
 - **Provider type (HCL):** `tcpshield` → `provider "tcpshield" {}`
 - **OpenTofu registry address:** `kirchdev/tcpshield`
@@ -29,11 +29,13 @@ The repo name format `NAMESPACE/terraform-provider-NAME` is **mandatory** for th
 
 ## Current state
 
-10 resources and 24 data sources, every spec endpoint mapped. Verification differs by area:
+12 resources and 31 data sources cover 61 of 65 published operations. The four credential operations above remain excluded.
 
-- **Live-verified (2026-10)** — `TestLiveNetworkLifecycle` runs create → update → import → destroy against the real API for networks (every setting except `webhook_url` and `verification_server`), backend sets, domains and all three firewalls, and reads every network-scoped data source plus `tcpshield_domain_preverify` / `tcpshield_domain_verification` along the way. `TestLiveUserProfile` renames the account and puts the name back; it never touches the phone (see below) and skips on an account without one.
+- **Mock-only additions** — Bedrock certificates, validation waits, certificate lookups, HTTPS signaling, the four single-rule data sources, typed analytics, updated timestamps, user notifications and tunnel memberships. For Bedrock certificates the API specifies Pro or above for the network owner. The [NetherNet guide](https://docs.tcpshield.com/premium-features/nethernet) lists Premium or above for Bedrock. Leave plan enforcement to TCPShield.
+- **Historical read-only checks** — Sentry tunnel lists, locations, bind ports, filters and Bedrock tunnel locations were read against the live API in October 2026.
+- **Live-verified (2026-10)** — `TestLiveNetworkLifecycle` runs create → update → import → destroy against the real API for networks (every setting except `webhook_url` and `verification_server`), backend sets, domains and all three firewalls, and reads the existing network, domain, backend set and firewall lists plus `tcpshield_domain_preverify` / `tcpshield_domain_verification` along the way. `TestLiveUserProfile` renames the account and puts the name back; it never touches the phone (see below) and skips on an account without one.
 - **Plan-gated, mock-only** (per [tcpshield.com/plans](https://tcpshield.com/plans); the test account is Pro) — Bedrock tunnels need Geyser support (Premium+; Pro answers `You cannot add any more bedrock tunnels.`), `tcpshield_analytics` needs advanced analytics (Premium+; Pro answers 403), `verification_server` is Enterprise only.
-- **Mock-only, cause unknown** — Sentry tunnels + their firewall rules and the tunnel-scoped data sources: creation failed server-side on the test account (`Allocating not used IP address failed.`); the plans page does not mention Sentry at all.
+- **Mock-only, cause unknown** — Sentry tunnel writes, firewall rules, individual reads, setup scripts and tunnel analytics — creation failed server-side on the test account (`Allocating not used IP address failed.`); the plans page does not mention Sentry at all.
 - `webhook_url` needs a real Discord/Slack webhook to test.
 - The README's _Test status_ table is the user-facing version of this list — keep the two in step. `TestEveryTypeIsCoveredByAMockTest` fails when a resource or data source appears in no acceptance-test configuration.
 
@@ -42,14 +44,17 @@ Two layers coexist:
 - **Node meta layer** (from the `scaffold` template): pnpm + oxlint + oxfmt + husky + commitlint + bumpthis + CI/CodeQL/Dependabot + issue/PR templates. Gates config/docs (JSON/YAML/MD).
 - **Go provider**: `internal/client/` (the REST client) and `internal/provider/` (resources, data sources, tests).
 
-## API shape (verified against the live API, 2026-10)
+## API shape (historical checks in October 2026 and documented additions)
 
 The published OpenAPI spec is loose — several single reads are documented as arrays and most writes as "200, no body". What the API really does:
 
-- Base `https://api.tcpshield.com`, auth header **`X-API-Key`**. Plain JSON, no envelope — except `/user/summary` (`{"data": …}`) and **creates**, which answer `{"data": {"id": n}, "message": …, "status": 0}`. `client.CreatedID` tolerates every shape; when no id comes back the resource falls back to `findNewest` (list + match, highest id).
+- Base `https://api.tcpshield.com`, auth header **`X-API-Key`**. Responses usually contain plain JSON. `/user/summary` wraps the result in `data`, and creates can return `{"data": {"id": n}, "message": …, "status": 0}`. `client.CreatedID` handles several response shapes. When the id is missing, some resources use `findNewest` to select the highest matching id.
+- **Bedrock certificates never use `findNewest`.** If a successful POST omits the id, compare the network lists before and after the POST. Require exactly one new certificate matching the type and the complete set of DNS names. Confirm the same id, type and names in the detail response before taking ownership.
 - **Errors** are `{"error": "…"}` with a real status (404 for a missing entity). Validation errors put an **object** in `error` (`{"UpdateDomainRequest.Name": "Name is a required field"}`); `errorMessage` renders it as sorted `field: message` pairs. An empty collection may come back as `null`.
 - **Backend sets:** the listing has no `backends`, the single read has `backends` but **no `id`** — `fill` takes the id from the request path, and `tcpshield_backend_sets` reads each set once more. The **PATCH is a PUT**: a field left out resets to its zero value (`load_balancing_mode` → 0) and a body without `backends` is answered "identical, no update necessary" and ignored — so create and update send the whole set.
-- **Domains** and **Bedrock tunnels:** PATCH requires every field (`name`, `backend_set_id`, `bac` / the full create body) — always send all.
+- **Domains** require `name`, `backend_set_id` and `bac` on PATCH. **Bedrock tunnels** use the create schema for PATCH. For `https_signaling`, only a planned change can skip the pre-write lookup. Recheck unchanged settings, including explicit values. Stop before PATCH on a read error, a lost observation or a conflict with the plan. If the setting has never been requested or observed, warn and omit it when there is no request. TCPShield may then reset the panel setting.
+- **Bedrock certificates** — use the [published contract](API_COVERAGE.md) and local mocks. Snapshot ids before creation. Recover a missing id only for one new certificate matching the type and full DNS names in both list and detail. For a returned new id, recheck missing names with bounded GETs. Require verified names for that id and type before taking ownership. Never write an uncertain id to partial state on a create error. Use `PostOnce` and `DeleteOnce`. Confirm an ambiguous deletion with HTTP 404 on the exact certificate. Creation returns before DNS validation. The separate wait sends at most one check and polls read-only. Uploads require OpenTofu or Terraform 1.11+ and use sensitive write-only PEM fields. Never expose upload request or error text. Refuse CA private keys locally. An imported upload adopts an initial rotation counter without replacement.
+- **HTTPS signaling** — `https_signaling` is a panel extension. Keep requests separate from `https_signaling_observed`. Resolve a missing observation by id in the network list. Never taint a created tunnel for an unconfirmed setting. If a successful explicit update has no echo, warn and retain the request with a null observation. A conflicting echo fails the update. A value suppressed by `ignore_changes` must never become a request or enter private history. If neither prior state nor a fresh lookup provides an observation, only repeat an unchanged request that still matches the explicit input. Removing that input or ignoring a different value blocks the update until the request can be verified or deliberately restored. Never infer `false` from a missing value.
 - **Networks:** PATCH is truly partial, and every setting in the response is patchable. But it **silently ignores zero values** for the ints and for `mitigation_message` / `antivpn_kick_msg` — sending one leaves the old value live and fails the apply with an inconsistent result. Validators (1–100, 1–3600, 1–600, non-empty) turn that into a plan-time error. Booleans and the `offline_*` texts _can_ be reset to `false`/`""`. `webhook_url` must be Discord or Slack; `verification_server` is plan-gated. `POST /networks` is limited by plan (Pro: one network).
 - **Firewalls** have no single read and no update: read through the list, every attribute `RequiresReplace`. The IP firewall wants real CIDR (a bare IP is a 500 `Invalid Cidr formatting`) and keeps host bits as written; `cidrValidator` checks at plan time. The country create response carries `country_id: 0`, the list the resolved code/name — always read back from the list.
 - **Domain (pre)verification** answers **403** `Failed to verify domain.` when DNS is not set up. The data sources report that as `verified = false`, not as an error.
@@ -57,7 +62,7 @@ The published OpenAPI spec is loose — several single reads are documented as a
 - **`/user/updateGeneralInfo`** requires `firstname`, `lastname` and `phone` on every call and refuses an empty one (`UpdateUserGeneralSettings.PhoneNumber: PhoneNumber is a required field`) — `""`, `null` and leaving it out all fail. A phone number, once set, **cannot be removed through the API**; all three attributes are Required + non-empty. Never let a test set a phone it cannot take back.
 - **DELETE of a missing entity** is a 404; `client.Delete` treats it as success.
 - **Plan limits** surface only at apply: networks (Pro 1, Premium 3, Enterprise 10), IP firewall entries (Pro 5, Enterprise 50), Bedrock tunnels, analytics and the verification server. The descriptions name them; the provider does not know the account's plan.
-- Rate limits are undocumented; the client retries `429` (honouring `Retry-After`) and `5xx` on reads only — a write that 5xx'd may have landed.
+- Outside certificate mutations, the client retries `429` with `Retry-After`. Only GET retries `5xx`. Redirects are disabled to protect the API key and write bodies.
 
 ## Commands
 
@@ -90,8 +95,9 @@ Node meta layer: `pnpm install` (wires husky hooks), `pnpm check` / `pnpm check:
 
 - One file per entity (resource + its data sources), one `api*` wire struct and one `*Model`; constructors `New{Camel}Resource` / `New{Camel}DataSource`; TypeName `tcpshield_{snake}`; everything registered in `provider.go`. Data sources reuse the resource models.
 - `firewall_resource.go` serves all three firewalls from one implementation; a `firewallKind` names what differs.
-- **Ids are `Int64`**, import ids are `<parent_id>/<id>` (`parseImportID`). `tcpshield_user_profile` is a singleton: create adopts, delete forgets.
-- **Optional + Computed + `UseStateForUnknown`** on every setting: left out of the config, it keeps the live value and never plans as `(known after apply)`.
+- **Ids are `Int64`.** Child resources generally import with `<parent_id>/<id>` (`parseImportID`). A Bedrock certificate uses `network_id/certificate_id`. For an upload, append the optional `/upload_version` to restore its rotation counter. `tcpshield_user_profile` is a singleton. Create adopts it and delete forgets it.
+- **Optional + Computed + `UseStateForUnknown`** generally preserves omitted settings. For `https_signaling`, keep the requested value separate from `https_signaling_observed`. A null observation cannot confirm the panel value. Follow the PATCH safeguards above.
+- **Mutable metadata** — avoid `UseStateForUnknown` for update timestamps, certificate status, renewal data and filter names that can change after writes.
 - **State is never the write's answer** — every create/update reads the entity back. The write responses are inconsistent (nanosecond vs millisecond timestamps, `country_id: 0`).
 - `mock_test.go` reproduces every quirk above; when the live API surprises you, teach the mock first, then fix the provider. `TestAccMockNetworkLifecycle` runs the live test's configuration against it.
 - `examples_test.go` fails when a resource/data source has no example, or an example has no resource.

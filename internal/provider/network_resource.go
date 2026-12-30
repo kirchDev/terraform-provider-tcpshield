@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"math"
 	"net/http"
 
 	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
@@ -75,6 +76,7 @@ type networkModel struct {
 	OfflineKickMessage            types.String `tfsdk:"offline_kick_message"`
 	OfflineFavicon                types.String `tfsdk:"offline_favicon"`
 	CreatedAt                     types.String `tfsdk:"created_at"`
+	UpdatedAt                     types.String `tfsdk:"updated_at"`
 }
 
 func (m *networkModel) fill(n apiNetwork) {
@@ -98,6 +100,7 @@ func (m *networkModel) fill(n apiNetwork) {
 	m.OfflineKickMessage = types.StringValue(n.OfflineKickMessage)
 	m.OfflineFavicon = types.StringValue(n.OfflineFavicon)
 	m.CreatedAt = n.CreatedAt.value()
+	m.UpdatedAt = n.UpdatedAt.optionalValue()
 }
 
 // settings is the PATCH body: every setting that differs from prior.
@@ -132,6 +135,12 @@ func optStr(desc string) schema.StringAttribute {
 		Computed:            true,
 		PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 	}
+}
+
+func sensitiveOptStr(desc string) schema.StringAttribute {
+	a := optStr(desc)
+	a.Sensitive = true
+	return a
 }
 
 func optInt(desc string) schema.Int64Attribute {
@@ -189,6 +198,14 @@ func idAttr(desc string) schema.Int64Attribute {
 	}
 }
 
+func updatedAtAttr() schema.StringAttribute {
+	return schema.StringAttribute{Computed: true, MarkdownDescription: "Last update timestamp, when returned by TCPShield."}
+}
+
+func positiveParentID(desc string) schema.Int64Attribute {
+	return withIntRange(parentIDAttr(desc), 1, math.MaxInt64)
+}
+
 func parentIDAttr(desc string) schema.Int64Attribute {
 	return schema.Int64Attribute{
 		MarkdownDescription: desc,
@@ -216,7 +233,7 @@ func (r *networkResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"client_allow_seconds":             withIntRange(optInt("Seconds a client stays allowed after it passed verification, 1–600."), 1, 600),
 			"mitigation_message":               withNonEmpty(optStr("Kick message shown to a client during mitigation. Cannot be emptied — the API ignores `\"\"`.")),
 			"vpn_block":                        optBool("Block connections from known VPNs and proxies."),
-			"webhook_url":                      optStr("Discord or Slack webhook notified when an attack starts or ends — the API rejects any other URL."),
+			"webhook_url":                      sensitiveOptStr("Discord or Slack webhook notified when an attack starts or ends. Contains a token and is stored in state. Protect access to the state backend."),
 			"attack_emails":                    optBool("Send an email when an attack is detected."),
 			"verification_server":              optBool("Route players through the verification server. Enterprise only: on any other plan the API answers `Your plan does not include the verification server.`"),
 			"antivpn_kick_msg":                 withNonEmpty(optStr("Kick message for a client blocked by `vpn_block`. Cannot be emptied — the API ignores `\"\"`.")),
@@ -226,6 +243,7 @@ func (r *networkResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 			"offline_kick_message":             optStr("Kick message shown while every backend is down."),
 			"offline_favicon":                  optStr("Base64 favicon shown while every backend is down."),
 			"created_at":                       computedStr("Creation timestamp."),
+			"updated_at":                       updatedAtAttr(),
 		},
 	}
 }

@@ -19,7 +19,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"sort"
 	"strconv"
@@ -49,11 +48,15 @@ func New(endpoint, apiKey, userAgent string) *Client {
 		endpoint = DefaultEndpoint
 	}
 	return &Client{
-		httpClient: &http.Client{Timeout: 60 * time.Second},
-		endpoint:   strings.TrimRight(endpoint, "/"),
-		apiKey:     apiKey,
-		userAgent:  userAgent,
-		backoff:    time.Second,
+		httpClient: &http.Client{
+			Timeout: 60 * time.Second,
+			// A redirect could replay a private key or forward X-API-Key to another host.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+		endpoint:  strings.TrimRight(endpoint, "/"),
+		apiKey:    apiKey,
+		userAgent: userAgent,
+		backoff:   time.Second,
 	}
 }
 
@@ -120,11 +123,13 @@ func DecodeOne(raw json.RawMessage, out any) error {
 // response carries no id at all — the caller then has to look the entity up.
 func CreatedID(raw json.RawMessage) (int64, bool) {
 	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
+	if !json.Valid(trimmed) {
 		return 0, false
 	}
 	var v any
-	if err := json.Unmarshal(trimmed, &v); err != nil {
+	decoder := json.NewDecoder(bytes.NewReader(trimmed))
+	decoder.UseNumber()
+	if err := decoder.Decode(&v); err != nil {
 		return 0, false
 	}
 	return findID(v)
@@ -132,9 +137,10 @@ func CreatedID(raw json.RawMessage) (int64, bool) {
 
 func findID(v any) (int64, bool) {
 	switch t := v.(type) {
-	case float64:
-		if t > 0 && t == math.Trunc(t) {
-			return int64(t), true
+	case json.Number:
+		n, err := t.Int64()
+		if err == nil && n > 0 {
+			return n, true
 		}
 	case string:
 		if n, err := strconv.ParseInt(t, 10, 64); err == nil && n > 0 {
@@ -167,6 +173,9 @@ type APIError struct {
 	StatusCode int
 	Method     string
 	Path       string
+	// RetryAfter is parsed from 429 responses. A single-shot caller can
+	// report the delay without replaying a potentially successful write.
+	RetryAfter time.Duration
 	// Message is the API's {"error": …} text, or the raw body when it has none.
 	Message string
 }
@@ -175,8 +184,22 @@ func (e *APIError) Error() string {
 	return fmt.Sprintf("tcpshield API %s %s: status %d: %s", e.Method, e.Path, e.StatusCode, e.Message)
 }
 
+// PostOnce sends an already encoded JSON body, or nil for an empty POST.
+// The Bedrock certificate endpoints can return 429 for several reasons.
+// Keep the delay on APIError but never replay these mutations automatically.
+func (c *Client) PostOnce(ctx context.Context, path string, payload json.RawMessage) (json.RawMessage, error) {
+	raw, _, err := c.once(ctx, http.MethodPost, path, payload)
+	return raw, err
+}
+
+// DeleteOnce leaves confirmation of a certificate deletion to the caller.
+func (c *Client) DeleteOnce(ctx context.Context, path string) (json.RawMessage, error) {
+	raw, _, err := c.once(ctx, http.MethodDelete, path, nil)
+	return raw, err
+}
+
 // Do performs an authenticated request with body JSON-encoded (when non-nil) and
-// returns the raw 2xx response body. 429 and 5xx are retried with backoff,
+// returns the raw 2xx response body. 429 and read-only 5xx errors are retried,
 // honouring Retry-After.
 func (c *Client) Do(ctx context.Context, method, path string, body any) (json.RawMessage, error) {
 	var payload []byte
@@ -247,7 +270,8 @@ func (c *Client) once(ctx context.Context, method, path string, payload []byte) 
 	apiErr := &APIError{StatusCode: res.StatusCode, Method: method, Path: path, Message: errorMessage(data)}
 	switch {
 	case res.StatusCode == http.StatusTooManyRequests:
-		return nil, retryAfterHeader(res.Header.Get("Retry-After")), apiErr
+		apiErr.RetryAfter = retryAfterHeader(res.Header.Get("Retry-After"))
+		return nil, apiErr.RetryAfter, apiErr
 	case res.StatusCode >= 500 && method == http.MethodGet:
 		return nil, 0, apiErr
 	default:
@@ -286,8 +310,12 @@ func errorMessage(body []byte) string {
 }
 
 func retryAfterHeader(v string) time.Duration {
-	if secs, err := strconv.Atoi(strings.TrimSpace(v)); err == nil && secs >= 0 {
+	v = strings.TrimSpace(v)
+	if secs, err := strconv.ParseUint(v, 10, 63); err == nil && secs <= uint64((1<<63-1)/time.Second) {
 		return time.Duration(secs) * time.Second
+	}
+	if when, err := http.ParseTime(v); err == nil {
+		return max(0, time.Until(when))
 	}
 	return 0
 }

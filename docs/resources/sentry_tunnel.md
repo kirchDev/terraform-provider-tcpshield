@@ -3,12 +3,12 @@
 page_title: "tcpshield_sentry_tunnel Resource - tcpshield"
 subcategory: ""
 description: |-
-  A Sentry tunnel: an account-level WireGuard tunnel that puts TCPShield's filtering in front of any TCP/UDP service. Install it on the origin with tcpshield_sentry_tunnel_setup_script, then open ports with tcpshield_sentry_tunnel_firewall_rule. Not yet verified against the live API — creation failed server-side on the test account (Allocating not used IP address failed.).
+  An account-level Sentry tunnel for TCP/UDP services. This resource uses the published API https://swagger.tcpshield.com/. See Sentry v2 https://docs.tcpshield.com/vxlan/sentry-tunnel-features before migrating an existing tunnel. The provider does not recreate legacy tunnels automatically. Install it on the origin with tcpshield_sentry_tunnel_setup_script, then open ports with tcpshield_sentry_tunnel_firewall_rule. Not yet verified against the live API — creation failed server-side on the test account (Allocating not used IP address failed.).
 ---
 
 # tcpshield_sentry_tunnel (Resource)
 
-A Sentry tunnel: an account-level WireGuard tunnel that puts TCPShield's filtering in front of any TCP/UDP service. Install it on the origin with `tcpshield_sentry_tunnel_setup_script`, then open ports with `tcpshield_sentry_tunnel_firewall_rule`. **Not yet verified against the live API** — creation failed server-side on the test account (`Allocating not used IP address failed.`).
+An account-level Sentry tunnel for TCP/UDP services. This resource uses the [published API](https://swagger.tcpshield.com/). See [Sentry v2](https://docs.tcpshield.com/vxlan/sentry-tunnel-features) before migrating an existing tunnel. The provider does not recreate legacy tunnels automatically. Install it on the origin with `tcpshield_sentry_tunnel_setup_script`, then open ports with `tcpshield_sentry_tunnel_firewall_rule`. **Not yet verified against the live API** — creation failed server-side on the test account (`Allocating not used IP address failed.`).
 
 ## Example Usage
 
@@ -37,20 +37,22 @@ data "tcpshield_sentry_tunnel_setup_script" "game" {
 ### Required
 
 - `bind_port` (Number) Port the tunnel binds on TCPShield's side. `tcpshield_sentry_tunnel_bind_port` suggests a free one.
-- `endpoint_peer` (String) Public address of the origin's WireGuard peer.
+- `endpoint_peer` (String) Public address of the origin's tunnel endpoint.
 - `name` (String) Tunnel name, 3–50 characters.
 
 ### Optional
 
-- `endpoint_public_key` (String) WireGuard public key of the origin's endpoint. TCPShield generates one on create; set it to bring your own key.
+- `endpoint_public_key` (String) Public key of the origin's endpoint. TCPShield generates one on create. Set it to bring your own key.
 - `location` (String) Location key from `tcpshield_sentry_tunnel_locations` (e.g. `ANY`). Only settable on create — changing it replaces the tunnel.
 
 ### Read-Only
 
 - `created_at` (String) Creation timestamp.
-- `endpoint_private_key` (String, Sensitive) WireGuard private key TCPShield generated for the origin's endpoint.
+- `endpoint_private_key` (String, Sensitive) Private key returned for the origin's endpoint. Protect access to the state backend.
 - `id` (Number) Numeric tunnel id.
 - `tunnel_addresses` (Attributes List) Addresses allocated to the tunnel. (see [below for nested schema](#nestedatt--tunnel_addresses))
+- `tunnel_users` (Attributes List) Users and permission ids associated with the tunnel. (see [below for nested schema](#nestedatt--tunnel_users))
+- `updated_at` (String) Last update timestamp, when returned by TCPShield.
 
 <a id="nestedatt--tunnel_addresses"></a>
 ### Nested Schema for `tunnel_addresses`
@@ -61,6 +63,17 @@ Read-Only:
 - `ip_address_public` (String) Public IP clients connect to.
 - `location` (String) Location of the address.
 - `peer_ip_address_private` (String) Private tunnel IP of the origin.
+
+
+<a id="nestedatt--tunnel_users"></a>
+### Nested Schema for `tunnel_users`
+
+Read-Only:
+
+- `permission_id` (Number) Permission id.
+- `tunnel_id` (Number) Associated tunnel id.
+- `user_id` (Number) User id.
+- `verified` (Boolean) Verification status, or null when unavailable.
 
 ## Import
 

@@ -35,6 +35,7 @@ resource "tcpshield_asn_firewall_rule" "hosting" {
 
 - `created_at` (String) Creation timestamp.
 - `id` (Number) Numeric entry id.
+- `updated_at` (String) Last update timestamp, when returned by TCPShield.
 
 ## Import
 

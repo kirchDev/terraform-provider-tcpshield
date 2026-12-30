@@ -42,7 +42,7 @@ func (p *TCPShieldProvider) Metadata(_ context.Context, _ provider.MetadataReque
 
 func (p *TCPShieldProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manage [TCPShield](https://tcpshield.com) networks, domains, backend sets, firewalls, Bedrock tunnels and Sentry tunnels as code.",
+		MarkdownDescription: "Manage [TCPShield](https://tcpshield.com) networks, domains, backend sets, firewalls, Bedrock tunnels and certificates, and Sentry tunnels as code.",
 		Attributes: map[string]schema.Attribute{
 			"api_key": schema.StringAttribute{
 				MarkdownDescription: "TCPShield API key (panel → Account → API). May also be set via the `TCPSHIELD_API_KEY` environment variable.",
@@ -96,6 +96,8 @@ func (p *TCPShieldProvider) Resources(_ context.Context) []func() resource.Resou
 	return []func() resource.Resource{
 		NewASNFirewallRuleResource,
 		NewBackendSetResource,
+		NewBedrockCertificateResource,
+		NewBedrockCertificateValidationResource,
 		NewBedrockTunnelResource,
 		NewCountryFirewallRuleResource,
 		NewDomainResource,
@@ -110,17 +112,23 @@ func (p *TCPShieldProvider) Resources(_ context.Context) []func() resource.Resou
 func (p *TCPShieldProvider) DataSources(_ context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		NewAnalyticsDataSource,
+		NewASNFirewallRuleDataSource,
 		NewASNFirewallRulesDataSource,
 		NewBackendSetDataSource,
 		NewBackendSetsDataSource,
+		NewBedrockCertificateDataSource,
+		NewBedrockCertificatesDataSource,
+		NewBedrockCertificateSuggestionsDataSource,
 		NewBedrockTunnelDataSource,
 		NewBedrockTunnelLocationsDataSource,
 		NewBedrockTunnelsDataSource,
+		NewCountryFirewallRuleDataSource,
 		NewCountryFirewallRulesDataSource,
 		NewDomainDataSource,
 		NewDomainPreverifyDataSource,
 		NewDomainsDataSource,
 		NewDomainVerificationDataSource,
+		NewFirewallRuleDataSource,
 		NewFirewallRulesDataSource,
 		NewNetworkDataSource,
 		NewNetworksDataSource,
@@ -128,6 +136,7 @@ func (p *TCPShieldProvider) DataSources(_ context.Context) []func() datasource.D
 		NewSentryTunnelBindPortDataSource,
 		NewSentryTunnelDataSource,
 		NewSentryTunnelFiltersDataSource,
+		NewSentryTunnelFirewallRuleDataSource,
 		NewSentryTunnelFirewallRulesDataSource,
 		NewSentryTunnelLocationsDataSource,
 		NewSentryTunnelSetupScriptDataSource,
